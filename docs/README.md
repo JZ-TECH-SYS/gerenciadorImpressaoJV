@@ -7,7 +7,7 @@
 | Pasta | Domínio | Índice |
 |-------|---------|--------|
 | `impressao/` | Impressão no Windows/Linux, confirmação do papel, casos e ensaios | [[impressao/README]] |
-| `myzap/` | Módulo MyZap (WhatsApp) integrado ao gerenciador | [[myzap/README]] |
+| `_historico/` | Obsoleto: o MyZap (saiu na 5.0, 16/12/2026) e a nota da versão 4 | [[_historico/README]] |
 
 ## Convenção
 

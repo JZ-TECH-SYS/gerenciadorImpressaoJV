@@ -2,17 +2,16 @@
 
 ## Escopo do projeto
 
-- Este repositorio e um gerenciador desktop de impressao.
-- O repositorio tambem contem modulo operacional do MyZap (painel e fila) rodando em paralelo.
+- Este repositorio e um gerenciador desktop de impressao (desde a v5.0, so impressao: o MyZap saiu).
 - Mantenha sugestoes e alteracoes focadas em impressao, configuracao, tray, logs e empacotamento.
 - Nao proponha arquitetura ou features fora desse escopo, a menos que seja pedido explicitamente.
-- Quando solicitado, documente tambem o modulo MyZap no README sem confundir com backend dedicado.
 
 ## Arquitetura principal
 
 - Entrada do processo principal: `main.js`.
 - Loop de polling de tickets: `core/api/ticketWatcher.js`.
 - Consulta externa de tickets: `core/api/consultarTickets.js`.
+- Credencial da API (token do computador, registrar/entrar, troca dos 30 dias): `core/api/tokenDoComputador.js`.
 - Motor de impressao: `core/impressora/imprimirHtml.js`.
 - Confirmacao de impressao (rastreio da fila do Windows, resultado, heartbeat, logs): `core/impressora/confirmacao.js`.
 - Logs e diagnostico: `core/utils/logger.js`.
@@ -50,5 +49,5 @@
 
 ## Regras de documentacao
 
-- O `README.md` pode cobrir gerenciador de impressao e o modulo MyZap do app.
+- O `README.md` cobre o gerenciador de impressao.
 - Instrucoes de setup, operacao e troubleshooting devem ser diretas e executaveis.

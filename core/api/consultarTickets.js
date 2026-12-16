@@ -1,43 +1,41 @@
-const Store = require("electron-store");
-const store = new Store();
 const { warn, error, debug } = require('../utils/printerLogger');
-const { maquina, VERSAO } = require('../impressora/confirmacao');
+const tokenDoComputador = require('./tokenDoComputador');
+
+const { maquina, VERSAO } = tokenDoComputador;
 
 // v4.1: além dos tickets, as chaves novas (e opcionais) do contrato. API antiga
 // sem elas = fluxo antigo: sem rastreio nem resultado.
 const VAZIO = { tickets: [], idprint: null, confirmar: false, cmd: null };
+let semCredencial = false;
 
 async function consultarTickets() {
-  const token = store.get('apiToken');
-  const api = store.get("apiUrl");
-  const idempresa = store.get("idempresa");
-
-  if (!token) {
-    warn("Token não encontrado", {
-      metadata: { area: 'consultarTickets', missing: 'token' }
-    });
+  // v5.0: token do computador quando existe, senão o antigo (apiToken).
+  const cred = tokenDoComputador.credencial();
+  if (!cred) {
+    if (!semCredencial) {
+      warn('Sem endereço, empresa ou token da API: aguardando a conexão deste computador', {
+        metadata: { area: 'consultarTickets' }
+      });
+    }
+    semCredencial = true;
     return VAZIO;
   }
-
-  if (!api) {
-    warn("URL da API não encontrada", {
-      metadata: { area: 'consultarTickets', missing: 'apiUrl' }
-    });
-    return VAZIO;
-  }
+  semCredencial = false;
+  if (!tokenDoComputador.consultaLiberada()) return VAZIO; // credencial recusada: 1 consulta por minuto
 
   try {
-    const res = await fetch(`${api}cronImpressaoDiretav3/${idempresa}`, {
+    const res = await fetch(`${cred.apiUrl}cronImpressaoDiretav3/${cred.idempresa}`, {
       method: "GET",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${cred.token}`,
         // v4.1: gerenciador que confirma o papel (contrato §1)
         'X-JV-Confirma': '1',
         'X-JV-Maquina': maquina(),
         'X-JV-Versao': VERSAO
       }
     });
+    tokenDoComputador.observar(res.status, cred.tipo, true);
     const data = await res.json();
     if (!res.ok) {
       warn('Resposta não esperada da API', {
@@ -48,7 +46,7 @@ async function consultarTickets() {
     const tickets = Array.isArray(result.texto) ? result.texto : [];
     if (tickets.length) {
       debug('Tickets recebidos', {
-        metadata: { quantidade: tickets.length, origem: api }
+        metadata: { quantidade: tickets.length, origem: cred.apiUrl }
       });
     }
     return {

@@ -10,11 +10,7 @@ const WRITE_PLAIN_LOG = false; // padroniza saída em JSON Lines
 const LOG_CHANNELS = {
   system: 'log-sistema',
   printer: 'log-impressora',
-  windows: 'log-impressora',
-  myzap: 'log-myzap',
-  // v4: chamadas ao backend (fila/status/ritmo) separadas do canal myzap —
-  // mesmo desenho do gerenciadorMyzap (backendLogger).
-  backend: 'log-backend'
+  windows: 'log-impressora'
 };
 
 const LEVEL_LABEL = {
@@ -216,7 +212,6 @@ ${LOG_DIR}
 ARQUIVOS DE LOG:
 - YYYY-MM-DD-log-sistema.jsonl - Eventos gerais do aplicativo
 - YYYY-MM-DD-log-impressora.jsonl - Eventos de impressao e Job IDs
-- YYYY-MM-DD-log-myzap.jsonl - Eventos do MyZap / WhatsApp
 - YYYY-MM-DD-log-impressora.log - Versao texto puro da impressao (se habilitada)
 
 SE AINDA NAO FUNCIONAR:
@@ -279,7 +274,6 @@ ${LOG_DIR}
 ARQUIVOS DE LOG:
 - YYYY-MM-DD-log-sistema.jsonl - Eventos gerais do aplicativo
 - YYYY-MM-DD-log-impressora.jsonl - Eventos de impressao
-- YYYY-MM-DD-log-myzap.jsonl - Eventos do MyZap / WhatsApp
 - YYYY-MM-DD-log-impressora.log - Versao texto puro da impressao (se habilitada)
 
 SE AINDA NAO FUNCIONAR:

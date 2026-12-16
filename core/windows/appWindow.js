@@ -1,7 +1,6 @@
 /**
- * Janela ÚNICA do Gerenciador (v3) — substitui as 3 janelas antigas
- * (painel, fila e configurações) por uma só com abas: Início (semáforo),
- * WhatsApp, Mensagens, Configurações e Ajuda.
+ * Janela ÚNICA do gerenciador — uma só com abas: Início (semáforo), Impressão,
+ * Configurações (com a tela Conectar, v5.0) e Ajuda.
  */
 
 const { BrowserWindow } = require('electron');
@@ -10,7 +9,7 @@ const path = require('path');
 let win = null;
 
 /**
- * @param {string} [tab] aba inicial: inicio | whatsapp | mensagens | config | ajuda
+ * @param {string} [tab] aba inicial: inicio | impressao | config | ajuda
  */
 function createAppWindow(tab = '') {
     if (win && !win.isDestroyed()) {
