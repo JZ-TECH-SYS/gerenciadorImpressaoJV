@@ -1,4 +1,4 @@
-; Migracao perMachine -> perUser do Gerenciador MyZap.
+; Migracao perMachine -> perUser do JV Printer.
 ;
 ; Ate a v1.6.x o app instalava em Program Files (perMachine, exigia admin).
 ; A partir desta versao a instalacao e por usuario (%LOCALAPPDATA%\Programs,
@@ -15,9 +15,8 @@
 ; Se o usuario negar o UAC, o instalador segue normalmente: o app novo per-user
 ; funciona do mesmo jeito e a casca antiga (sem atalhos) fica inerte.
 ;
-; Os dados NAO se perdem na migracao: o electron-store fica em %APPDATA% e o
-; MyZap local (sessao do WhatsApp, banco) em %LOCALAPPDATA%, fora da pasta de
-; instalacao — nada disso e tocado aqui.
+; Os dados NAO se perdem na migracao: o electron-store fica em %APPDATA%, fora
+; da pasta de instalacao — nada disso e tocado aqui.
 
 !include "FileFunc.nsh"
 

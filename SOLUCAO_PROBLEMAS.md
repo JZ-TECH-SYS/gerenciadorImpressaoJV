@@ -43,7 +43,6 @@ Os logs ficam salvos em:
 
 - `YYYY-MM-DD-log-sistema.jsonl` - Eventos gerais do aplicativo
 - `YYYY-MM-DD-log-impressora.jsonl` - Eventos de impressão e Job IDs
-- `YYYY-MM-DD-log-myzap.jsonl` - Eventos do MyZap / WhatsApp
 
 ### 🆘 SE AINDA NÃO FUNCIONAR:
 

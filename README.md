@@ -1,149 +1,69 @@
 # JV-Printer
 
-Gerenciador desktop para:
-- impressao automatica (modulo principal);
-- operacao local do MyZap (modulo paralelo).
+Gerenciador desktop de impressão do ClickExpress: consulta a fila de comandas da loja, imprime na
+impressora do balcão (Windows e Linux) e confirma o papel para a API.
 
-## Visao geral
+Desde a **v5.0** é só impressão: o MyZap (WhatsApp) saiu, porque o WhatsApp sai pela plataforma
+JZ TECH ZAP. Cada computador tem o **próprio token**, que só imprime as comandas da própria loja.
 
-O app possui 2 blocos independentes:
-
-1. **Impressao**: loop de tickets, envio para impressora e logs de execucao.
-2. **MyZap local**: sincroniza config pela API do ClickExpress, instala/inicia MyZap local quando o modo for `local/fila`.
-
-## Revisao geral do fluxo (estado atual)
-
-### Impressao (intacto)
+## Fluxo
 
 - Entrada: `main.js`
-- Watcher: `core/api/ticketWatcher.js`
-- Consulta tickets: `core/api/consultarTickets.js`
-- Pipeline de impressao:
-  - Windows: `webContents.print({ silent: true })` + tentativa de Job ID real.
-  - Linux: escrita local/ESC-POS + fallback CUPS.
+- Laço da fila (consulta a cada ~500 ms): `core/api/ticketWatcher.js`
+- Consulta da fila: `core/api/consultarTickets.js` (`GET {apiUrl}cronImpressaoDiretav3/{idempresa}`)
+- Impressão: `core/impressora/imprimirHtml.js`
+  - Windows: `webContents.print({ silent: true })` num processo filho com limite de tempo.
+  - Linux: ESC/POS local + CUPS (`lp`).
+- Confirmação do papel, heartbeat (60 s), vias travadas e logs sob comando: `core/impressora/confirmacao.js`
+- Credencial da API: `core/api/tokenDoComputador.js`
 
-Mudancas recentes ficaram concentradas no modulo MyZap. O fluxo principal de impressao continua o mesmo.
+## Token do computador (v5.0)
 
-### MyZap (automatico, paralelo)
+Toda chamada à API (fila, `impressao/resultado`, `impressao/heartbeat`, `impressao/logs`) usa
+`Authorization: Bearer <token do computador>`; enquanto ele não existe, o `apiToken` antigo.
 
-- Fonte da verdade: rota de configuracao da API (`parametrizacao-myzap/config/{idempresa}`).
-- Se `modo = web/online`:
-  - MyZap local fica desativado;
-  - painel mostra aviso de modo online.
-- Se `modo = local/fila`:
-  - gerenciador instala/sincroniza/inicia MyZap local automaticamente;
-  - watchers locais de fila/status ficam ativos.
+| Situação | O que o app faz |
+|---|---|
+| Veio da 4.x (`apiUrl` + `idempresa` + `apiToken` no config) | `POST impressao/dispositivo/registrar` com o token antigo. 200: guarda o token novo cifrado e apaga o `apiToken`. Rede/5xx: segue com o antigo e tenta de novo em 10 min. 409/401: tela **Conectar** |
+| Instalação nova | Tela **Conectar** (usuário e senha do sistema) → `POST impressao/dispositivo/entrar` → guarda token e empresa (a senha não fica guardada) |
+| Heartbeat responde `novo_token` (troca dos 30 dias) | Troca o guardado |
+| A API responde 401 ao token do computador | Guarda o fato, mostra a tela **Conectar** e consulta a fila 1 vez por minuto até voltar. A fila local (vias vigiadas) fica |
 
-## Diretorio dinamico do MyZap (Windows/Linux/macOS)
+O token fica no `config.json` do electron-store (chave `token_computador`), cifrado pelo
+`safeStorage` (DPAPI do usuário do Windows). Sem cofre disponível, fica sem cifra e o log avisa.
+Token e senha nunca vão para o log; os logs enviados por `enviar_logs` passam por máscara.
 
-O diretorio do MyZap e decidido automaticamente pelo app:
+## Configuração
 
-- Windows: `%LOCALAPPDATA%\\jv-printer\\myzap`
-- Linux: `${XDG_DATA_HOME:-~/.local/share}/jv-printer/myzap`
-- macOS: `~/Library/Application Support/jv-printer/myzap`
-
-Regra de resiliencia:
-- se existir `myzap_diretorio` salvo e for instalacao valida (tem `package.json`), ele e mantido;
-- se o caminho salvo estiver invalido, o app volta automaticamente para o caminho padrao do SO.
-
-Implementacao: `core/myzap/autoConfig.js`.
-
-## Sincronizacao e timers
-
-- Sync remoto de config MyZap: **30s**
-  - `main.js` (`MYZAP_CONFIG_REFRESH_MS`)
-- Tentativa de iniciar watcher de fila local: **30s** (apenas modo local)
-- Status passivo MyZap -> API: **10s** (apenas modo local)
-- Polling de progresso no painel MyZap: **1s**
-
-## Rotas obrigatorias da API (ClickExpress)
-
-Estas rotas sao necessarias para o gerenciador funcionar no fluxo atual:
-
-1. `GET /parametrizacao-myzap/config/{idempresa}`
-2. `GET /parametrizacao-myzap/pendentes?sessionKey=...&sessionToken=...`
-3. `POST /parametrizacao-myzap/fila/status`
-4. `PUT /parametrizacao-myzap/status`
-
-### Campos esperados na rota de config
-
-Minimo obrigatorio:
-- `session_myzap` (ou equivalente para `sessionKey`)
-- `key_myzap` (ou equivalente para token MyZap)
-
-Tambem utilizados:
-- `session_name`
-- `promptid` / `idprompt`
-- `ia_ativa`
-- `modo_envio` e/ou `modo_envio_id`
-- `api_url` e `queue_token` (opcional; se ausente usa api/token principais)
-
-Observacao:
-- o parser aceita alias de nomes de campo para tolerar variacoes de payload.
-
-## Endpoints locais do MyZap (localhost:5555)
-
-Consumidos pelo gerenciador:
-- `POST /verifyRealStatus`
-- `POST /getConnectionStatus`
-- `POST /start`
-- `POST /deleteSession`
-- `POST /admin/ia-manager/update-config`
+- `%APPDATA%\jv-printer\config.json` (`appId` `com.jvtech.printer`, `productName` `jv-printer`:
+  mudar qualquer um dos dois muda a pasta e perde a configuração das lojas).
+- Chaves: `apiUrl`, `idempresa`, `token_computador` (ou `apiToken` antes da troca), `printer`,
+  `printer_paper_mm`, `impressao_pausadaPeloUsuario`, `impressao_tardios`.
+- Na abertura, a 5.0 apaga o motor do MyZap que a 4.x baixava (`%LOCALAPPDATA%\jv-printer\myzap*`)
+  e as chaves `myzap_*`/`clickexpress_*` do config (`core/limparMyZap.js`).
 
 ## Logs
 
-Diretorio:
-- Windows: `%TEMP%\\jv-printer\\logs`
-- Linux: `/tmp/jv-printer/logs`
+- Windows: `%TEMP%\jv-printer\logs` · Linux: `/tmp/jv-printer/logs`
+- `YYYY-MM-DD-log-impressora.jsonl` (impressão e token; é o que `enviar_logs` manda) e
+  `YYYY-MM-DD-log-sistema.jsonl`.
 
-Arquivos por canal:
-- sistema: `YYYY-MM-DD-log-sistema.jsonl`
-- impressora: `YYYY-MM-DD-log-impressora.jsonl`
-- myzap: `YYYY-MM-DD-log-myzap.jsonl`
+## Atualização
 
-## Como validar rapido
-
-1. Configurar empresa/API/impressora no painel principal.
-2. Abrir painel MyZap.
-3. Conferir modo:
-   - se `online`, painel local fica bloqueado com aviso;
-   - se `local/fila`, inicia fluxo automatico local.
-4. No modo local, validar:
-   - progresso de instalacao/start no painel;
-   - status de conexao e QR quando aplicavel;
-   - envio de fila e retorno de status na API.
+`electron-updater` pelo GitHub Releases deste repositório: busca na abertura e a cada 45 min e
+instala quando não há impressão em andamento. Push na `main` publica release (a frota atualiza);
+`workflow_dispatch` numa branch gera só o instalador do run, para testar numa máquina antes
+(veja `docs/impressao/roteiro-ensaio-impressao-travada.md`).
 
 ## Desenvolvimento
 
 ```bash
-git clone https://github.com/JZ-TECH-SYS/gerenciadorImpressaoJV.git
-cd gerenciadorImpressaoJV
-npm install
-npm start
+pnpm install
+pnpm start        # electron .
+pnpm test         # node --test test/*.test.js (sem Electron nem Windows)
+pnpm run dist:win64
 ```
 
-## Build
-
-```bash
-npm run pack
-npm run dist
-npm run dist:linux
-```
-
-## Arquivos-chave
-
-- `main.js`
-- `core/api/ticketWatcher.js`
-- `core/api/consultarTickets.js`
-- `core/impressora/imprimirHtml.js`
-- `core/impressora/confirmacao.js`
-- `core/utils/logger.js`
-- `core/myzap/autoConfig.js`
-- `core/api/whatsappQueueWatcher.js`
-- `core/api/myzapStatusWatcher.js`
-- `assets/html/painelMyZap.html`
-- `assets/js/painelMyZap.js`
-
-## Licenca
+## Licença
 
 MIT.

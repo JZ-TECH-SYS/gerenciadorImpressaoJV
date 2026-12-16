@@ -6,6 +6,7 @@
 // v4.2.2 — PowerShell frio: a 1ª leitura de cada rastreio tem mais tempo e as
 // leituras da abertura (heartbeat, adoção) também, o que já deixa o PowerShell quente.
 // v4.2.3 — impressão que travou (o processo filho foi morto sem resposta): a fila decide.
+// v5.0 — a credencial (token do computador ou o antigo) e o nome da máquina vêm do tokenDoComputador.
 // REGRA: nada aqui pode quebrar ou atrasar a impressão — toda chamada de rede
 // tem timeout e todo erro só vira log.
 const os = require('os');
@@ -15,23 +16,12 @@ const { execFile } = require('child_process');
 const Store = require('electron-store');
 const { info, warn } = require('../utils/printerLogger');
 const { LOG_DIR, getLogDateKey } = require('../utils/logger');
-const { version: VERSAO } = require('../../package.json');
+const tokenDoComputador = require('../api/tokenDoComputador');
 
+const { maquina, VERSAO } = tokenDoComputador;
 const store = new Store();
 const isWindows = os.platform() === 'win32';
 const delay = (ms) => new Promise((res) => setTimeout(res, ms));
-
-/**
- * Nome da máquina: o MESMO valor vai no header do poll e nos POSTs (a API casa
- * a máquina pelos dois). Header HTTP só aceita ASCII — um caractere fora disso
- * derrubaria o poll inteiro —, então tira acento e troca o resto por '?'.
- */
-function maquina() {
-  return String(os.hostname() || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\x20-\x7E]/g, '?')
-    .slice(0, 80);
-}
 
 /**
  * Chromium usa o <title> como nome do documento na fila do Windows. Vai no
@@ -226,22 +216,17 @@ function registrarErro(erro, idprint = null) {
   ultimosErros.splice(5);
 }
 
-function configApi() {
-  const apiUrl = store.get('apiUrl');
-  const token = store.get('apiToken');
-  const idempresa = Number(store.get('idempresa'));
-  return apiUrl && token && idempresa ? { apiUrl, token, idempresa } : null;
-}
-
 async function postApi(rota, corpo, timeoutMs) {
-  const cfg = configApi();
+  const cfg = tokenDoComputador.credencial();
   if (!cfg) return null;
-  return fetch(`${cfg.apiUrl}${rota}`, {
+  const res = await fetch(`${cfg.apiUrl}${rota}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
     body: JSON.stringify({ idempresa: cfg.idempresa, maquina: maquina(), versao: VERSAO, ...corpo }),
     signal: AbortSignal.timeout(timeoutMs),
   });
+  tokenDoComputador.observar(res.status, cfg.tipo); // 401 com o token do computador → tela Conectar
+  return res;
 }
 
 let pendentes = 0;
@@ -289,7 +274,7 @@ let heartbeatOk = true;
 
 async function enviarHeartbeat() {
   try {
-    if (!configApi()) return;
+    if (!tokenDoComputador.credencial()) return;
     let impressoras = [];
     try {
       // 20 s: o 1º heartbeat sai na abertura, com o PowerShell frio (em 4 s o painel ficava
@@ -306,6 +291,7 @@ async function enviarHeartbeat() {
       vias_travadas: viasTravadas(),
     }, 5000);
     if (res && !res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res) await tokenDoComputador.trocarSeVeioNovo(res); // v5.0: troca dos 30 dias
     if (!heartbeatOk) info('Heartbeat da impressão voltou a responder');
     heartbeatOk = true;
   } catch (e) {
@@ -583,6 +569,7 @@ function stopVigiaTardia() {
 const CHAVE_PROIBIDA = /^conteudo|^preview|token|senha|password|secret|api_?key|authorization/i;
 
 function limparChaves(valor) {
+  if (typeof valor === 'string') return tokenDoComputador.mascarar(valor); // token dentro de um texto
   if (Array.isArray(valor)) return valor.map(limparChaves);
   if (!valor || typeof valor !== 'object') return valor;
   return Object.fromEntries(Object.entries(valor)

@@ -2,11 +2,7 @@ const { app } = require('electron');
 const log = require('electron-log');
 const { info, warn, error } = require('./utils/logger');
 
-// Espera educada antes do quitAndInstall: nao derrubar o app no MEIO de um
-// lote de disparo (mensagens ficavam presas em 'processando' no backend).
-const INSTALL_RETRY_MS = 15 * 1000;
-const INSTALL_DEADLINE_MS = 10 * 60 * 1000;
-// v4.1: tambem nao derrubar no MEIO de uma impressao (rastreio da fila e
+// v4.1: nao derrubar o app no MEIO de uma impressao (rastreio da fila e
 // resultado para a API inclusos) — confere a cada 1 s, no maximo 60 s.
 const PRINT_IDLE_CHECK_MS = 1000;
 const PRINT_IDLE_MAX_MS = 60 * 1000;
@@ -27,7 +23,7 @@ function getUpdaterStatus() {
 }
 
 function attachAutoUpdaterHandlers(autoUpdater, callbacks = {}) {
-  const { toast, getQueueStatus, isPrinting } = callbacks;
+  const { toast, isPrinting } = callbacks;
   let installScheduled = false;
 
   autoUpdater.logger = log;
@@ -81,9 +77,6 @@ function attachAutoUpdaterHandlers(autoUpdater, callbacks = {}) {
     }
     installScheduled = true;
 
-    const deadline = Date.now() + INSTALL_DEADLINE_MS;
-    let avisouEspera = false;
-
     const instalarAgora = () => {
       try {
         autoUpdater.quitAndInstall();
@@ -108,33 +101,8 @@ function attachAutoUpdaterHandlers(autoUpdater, callbacks = {}) {
       instalarAgora();
     };
 
-    const tentarInstalar = () => {
-      let filaOcupada = false;
-      try {
-        const status = (typeof getQueueStatus === 'function') ? getQueueStatus() : null;
-        filaOcupada = Boolean(status?.processando);
-      } catch (_e) {
-        filaOcupada = false;
-      }
-
-      if (!filaOcupada || Date.now() >= deadline) {
-        toast?.('Atualização baixada. Aplicando agora...');
-        instalarQuandoImpressaoOciosa();
-        return;
-      }
-
-      if (!avisouEspera) {
-        avisouEspera = true;
-        toast?.('Atualização baixada. Aguardando o fim do lote de envio para aplicar...');
-        info('AutoUpdater aguardando fila ociosa para instalar', {
-          metadata: { action: 'update-downloaded', deadlineEmMs: INSTALL_DEADLINE_MS }
-        });
-      }
-
-      setTimeout(tentarInstalar, INSTALL_RETRY_MS);
-    };
-
-    tentarInstalar();
+    toast?.('Atualização baixada. Aplicando agora...');
+    instalarQuandoImpressaoOciosa();
   });
 }
 

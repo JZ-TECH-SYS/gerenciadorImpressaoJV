@@ -1,21 +1,19 @@
 /**
  * Bandeja MINIMALISTA (v4). Abre o painel e resolve as urgencias reais:
- * pausar IMPRESSAO, pausar envio, buscar atualizacao. Todo o resto vive na
- * janela unica.
+ * pausar IMPRESSAO e buscar atualizacao. Todo o resto vive na janela unica.
  */
 
 const { Menu, Tray, Notification, nativeImage } = require('electron');
 
 let trayInstance = null;
 let actions = null;
-let states = { impressaoAtiva: () => true, envioAtivo: () => true };
+let states = { impressaoAtiva: () => true };
 let appVersion = '?.?.?';
 let trayIconPath = null;
 
 function buildMenuTemplate(callbacks) {
-  const { openPanel, togglePrinting, toggleEnvio, checkAllUpdates } = callbacks;
+  const { openPanel, togglePrinting, checkUpdates } = callbacks;
   const impressaoAtiva = states.impressaoAtiva();
-  const envioAtivo = states.envioAtivo();
 
   return [
     { label: `JV Printer  v${appVersion}`, enabled: false },
@@ -25,11 +23,7 @@ function buildMenuTemplate(callbacks) {
       label: impressaoAtiva ? 'Pausar impressao' : 'Retomar impressao',
       click: () => togglePrinting?.()
     },
-    {
-      label: envioAtivo ? 'Pausar envio de mensagens' : 'Retomar envio de mensagens',
-      click: () => toggleEnvio?.()
-    },
-    { label: 'Buscar atualizacao', click: () => checkAllUpdates?.() },
+    { label: 'Buscar atualizacao', click: () => checkUpdates?.() },
     { type: 'separator' },
     { label: 'Sair', role: 'quit' }
   ];

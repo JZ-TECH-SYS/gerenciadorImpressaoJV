@@ -15,14 +15,15 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
 const Store = require('electron-store');
-const { info, warn, error: logError } = require('./myzap/myzapLogger');
-const { baixarArquivoComRetry } = require('./myzap/repositoryArchive');
+const { info, warn, error: logError } = require('./utils/logger');
 
 const store = new Store();
 const RELEASES_LATEST_API = 'https://api.github.com/repos/JZ-TECH-SYS/gerenciadorImpressaoJV/releases/latest';
 const FETCH_TIMEOUT_MS = 10000;
-const OFERTA_COOLDOWN_KEY = 'myzap_migracaoOfertaAt';
+const OFERTA_COOLDOWN_KEY = 'myzap_migracaoOfertaAt'; // nome antigo, mantido: trocar zeraria o intervalo de 24 h
 const OFERTA_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 function isRunningFromProgramFiles() {
@@ -86,6 +87,16 @@ function redirectToPerUserIfInstalled({ app }) {
     return true;
 }
 
+/** Baixa o Setup (o fetch segue o redirecionamento do GitHub); falha aqui tenta de novo em 24 h. */
+async function baixarSetup(url, destino) {
+    const res = await fetch(url, {
+        headers: { 'User-Agent': 'jv-printer' },
+        signal: AbortSignal.timeout(30 * 60 * 1000) // Setup de ~100 MB em internet lenta
+    });
+    if (!res.ok || !res.body) throw new Error(`Falha ao baixar o instalador (HTTP ${res.status})`);
+    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(destino));
+}
+
 async function buscarUrlDoSetupMaisRecente() {
     const ctrl = new AbortController();
     const timeout = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
@@ -94,7 +105,7 @@ async function buscarUrlDoSetupMaisRecente() {
             method: 'GET',
             headers: {
                 Accept: 'application/vnd.github+json',
-                'User-Agent': 'gerenciador-myzap'
+                'User-Agent': 'jv-printer'
             },
             signal: ctrl.signal
         });
@@ -150,7 +161,7 @@ async function offerPerUserMigration({ app, dialog, toast }) {
         type: 'info',
         title: 'Atualizacao do JV Printer',
         message: 'Vamos migrar sua instalacao para o novo formato (sem precisar de administrador nas proximas atualizacoes).',
-        detail: 'O instalador sera baixado e aberto automaticamente. Basta confirmar — suas configuracoes e a sessao do WhatsApp sao preservadas.',
+        detail: 'O instalador sera baixado e aberto automaticamente. Basta confirmar — suas configuracoes sao preservadas.',
         buttons: ['Migrar agora (recomendado)', 'Mais tarde'],
         defaultId: 0,
         cancelId: 1
@@ -168,7 +179,7 @@ async function offerPerUserMigration({ app, dialog, toast }) {
         const destino = path.join(os.tmpdir(), 'jv-printer-setup-migracao.exe');
         try { fs.rmSync(destino, { force: true }); } catch (_e) { /* melhor esforco */ }
 
-        await baixarArquivoComRetry(setupUrl, destino);
+        await baixarSetup(setupUrl, destino);
 
         info('migracaoInstalador: setup baixado, executando instalador', {
             metadata: { area: 'migracaoInstalador', destino }
