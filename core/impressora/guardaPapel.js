@@ -19,6 +19,7 @@ const RECENTE_MS = 2 * 60 * 1000; // viu papel há menos que isto: imprime sem p
 const MAX_TENTATIVAS = 3;
 const MUDA_MS = 3 * 60 * 1000; // segurando e a impressora parou de responder: solta, como era sem sensor
 const VOLTA_MS = 3000;
+const DEMORA_MS = 10 * 60 * 1000;
 const SIMULACAO_MS = 3 * 60 * 1000;
 
 const acabou = (papel) => papel === 'sem' || papel === 'tampa';
@@ -160,10 +161,12 @@ async function passo() {
 
 function agendar() {
   clearTimeout(timer);
+  // bobina que só vão trocar no dia seguinte: não ocupa o computador a noite inteira perguntando
+  const espera = Date.now() - falta.desde < DEMORA_MS ? VOLTA_MS : 5 * VOLTA_MS;
   timer = setTimeout(async () => {
     try { await passo(); } catch (e) { warn('Papel: falha na volta', { metadata: { error: e?.message || String(e) } }); }
     if (falta) agendar();
-  }, VOLTA_MS);
+  }, espera);
 }
 
 /** "Tem papel, imprimir assim mesmo": o sensor desta impressora fica de fora por 12 h. */

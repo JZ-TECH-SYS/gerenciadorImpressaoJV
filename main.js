@@ -114,7 +114,8 @@ function avisarFaltaDePapel(estado) {
   createAppWindow('inicio', { semFoco: true }).setAlwaysOnTop(true);
   silenciarPapel();
   shell.beep();
-  campainha = setInterval(() => shell.beep(), 4000);
+  const ate = Date.now() + 30 * 60 * 1000; // loja que já fechou: não apita a noite inteira (o aviso fica na tela)
+  campainha = setInterval(() => (Date.now() < ate ? shell.beep() : silenciarPapel()), 4000);
   enviarHeartbeat(); // a tela Pedidos avisa na hora, sem esperar o sinal de 60 s (nunca lança)
 }
 

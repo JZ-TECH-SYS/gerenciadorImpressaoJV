@@ -21,7 +21,7 @@ Na Capucho a bobina acabou no meio de um cupom. Ele e os seguintes foram dados c
 1. Antes de cada cupom, perguntar à impressora. Sem papel: não imprime, e a fila espera no sistema.
 2. Depois do cupom, perguntar de novo (4 vezes, uns 3 s, porque ela ainda imprime o que está na memória). Se acabou no
    meio, **não conta como impresso**.
-3. Avisar alto: bipe a cada 4 s, janela por cima sem roubar o teclado, faixa vermelha na tela Pedidos do ClickExpress.
+3. Avisar alto: bipe a cada 4 s (por até 30 min), janela por cima sem roubar o teclado, faixa vermelha na tela Pedidos do ClickExpress.
 4. Papel de volta: o cupom cortado sai de novo, inteiro, com **2ª VIA** no topo; depois saem os que esperavam.
 
 O item 4 é a única exceção à regra de 25/11/2026 (o gerenciador nunca reimprime sozinho): aqui o cupom repetido e
