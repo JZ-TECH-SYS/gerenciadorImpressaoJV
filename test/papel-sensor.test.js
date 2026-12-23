@@ -1,6 +1,7 @@
 // v5.1 — perguntar à impressora se tem papel: línguas, caminhos, o que se aprende. Node puro: npm test
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('child_process');
 const m = require('./apoio/impressora-de-mentira');
 const sensor = require('../core/impressora/sensorPapel');
 
@@ -24,6 +25,16 @@ test('línguas das marcas (ACBr): Bematech, Daruma e Elgin', () => {
   assert.deepEqual([[0, 0x90], [0, 0x92], [0, 0x94], [0, 0xb0], [0, 0x10], [0x10], []].map((r) => bematech.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null, null]);
   assert.deepEqual([[0x10, 0x10], [0x10, 0x11], [0x30, 0x10], [0x10, 0x12], [0x90], []].map((r) => daruma.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null]);
   assert.deepEqual([[0x09], [0x19], [0x0b], [0x01], []].map((r) => elgin.le(r)), ['ok', 'pouco', 'sem', 'tampa', null]);
+});
+
+let powershell = 'só com Windows por perto (ou WSL)';
+try { execFileSync('powershell.exe', ['-NoProfile', '-Command', '1'], { stdio: 'ignore', timeout: 20000 }); powershell = false; } catch (_e) { /* CI Linux */ }
+test('serial: abre na velocidade com que o Windows imprime nela', { skip: powershell }, () => {
+  const script = sensor.scriptSerial('COM1', sensor.LINGUAS.escpos, 1, 800);
+  const monta = script.slice(script.indexOf('$s = New-Object'), script.indexOf('$s.ReadTimeout')); // só monta a porta, não abre
+  const casos = { '115200,n,8,1': '115200 None 8 One', '19200,e,7,2,x': '19200 Even 7 Two', '9600,o,8,1': '9600 Odd 8 One', '': '9600 None 8 One' };
+  const ps = Object.keys(casos).map((c) => `$c = @('${c}' -split ','); ${monta} "$($s.BaudRate) $($s.Parity) $($s.DataBits) $($s.StopBits)"`).join('; ');
+  assert.deepEqual(execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 30000 }).trim().split(/\r?\n/), Object.values(casos));
 });
 
 test('a língua da marca só vai para a impressora da marca', () => {

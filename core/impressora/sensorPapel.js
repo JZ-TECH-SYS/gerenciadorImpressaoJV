@@ -101,7 +101,12 @@ const psVoltas = ({ envia, volta }, vezes, intervaloMs, pergunta) => `$q = [byte
   + "$voltas += (($r | ForEach-Object { '{0:x2}' -f $_ }) -join '-') }; $voltas -join ';'";
 
 function scriptSerial(porta, lingua, vezes, intervaloMs) {
-  return `$s = New-Object IO.Ports.SerialPort ${psTexto(porta)}, 9600, 'None', 8, 'One'; `
+  // a mesma velocidade com que o Windows imprime nela ("115200,n,8,1"): em outra, a impressora leria a pergunta como
+  // lixo e poderia imprimi-lo. Em USB que vira COM tanto faz.
+  return "$c = @([string](Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Ports' -ErrorAction SilentlyContinue)."
+    + `${psTexto(`${porta}:`)} -split ','); $s = New-Object IO.Ports.SerialPort ${psTexto(porta)}, `
+    + "$(if ($c[0] -match '^\\d+$') { [int]$c[0] } else { 9600 }), $(switch ($c[1]) { 'e' { 'Even' } 'o' { 'Odd' } default { 'None' } }), "
+    + "$(if ($c[2] -eq '7') { 7 } else { 8 }), $(if ($c[3] -eq '2') { 'Two' } else { 'One' }); "
     + `$s.ReadTimeout = ${ESPERA_MS}; $s.WriteTimeout = ${ESPERA_MS}; $s.DtrEnable = $true; $s.RtsEnable = $true; `
     // "acesso negado" = o Windows ainda está fechando a porta do cupom que acabou de sair
     + 'for ($t = 0; ; $t++) { try { $s.Open(); break } catch [UnauthorizedAccessException] { if ($t -ge 6) { throw }; Start-Sleep -Milliseconds 300 } }; try { '

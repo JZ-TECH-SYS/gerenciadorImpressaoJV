@@ -272,6 +272,7 @@ async function enviarHeartbeat() {
       ultimos_erros: ultimosErros,
       vias_travadas: viasTravadas(),
       sensor: papel.sensor,
+      sem_papel: papel.segurando ? papel.papel : null, // 'sem' | 'tampa': a fila está parada por isso
       esperando_papel: papel.esperando,
     }, 5000);
     if (res && !res.ok) throw new Error(`HTTP ${res.status}`);
