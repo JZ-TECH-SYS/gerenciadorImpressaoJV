@@ -51,7 +51,7 @@ const {
 } = require('./core/utils/logger');
 const { startWatcher: startPrintWatcher, stopWatcher: stopPrintWatcher, getPrintingStatus, isPrinting } = require('./core/api/ticketWatcher');
 const {
-  startHeartbeat: startPrintHeartbeat, stopHeartbeat: stopPrintHeartbeat, startVigiaTardia, stopVigiaTardia,
+  enviarHeartbeat, startHeartbeat: startPrintHeartbeat, stopHeartbeat: stopPrintHeartbeat, startVigiaTardia, stopVigiaTardia,
 } = require('./core/impressora/confirmacao');
 const tokenDoComputador = require('./core/api/tokenDoComputador');
 const { limparMyZap } = require('./core/limparMyZap');
@@ -115,6 +115,7 @@ function avisarFaltaDePapel(estado) {
   silenciarPapel();
   shell.beep();
   campainha = setInterval(() => shell.beep(), 4000);
+  enviarHeartbeat(); // a tela Pedidos avisa na hora, sem esperar o sinal de 60 s (nunca lança)
 }
 
 // a virada para "pouco papel", uma vez por bobina
@@ -124,6 +125,7 @@ function papelVoltou() {
   silenciarPapel();
   getAppWindow()?.setAlwaysOnTop(false);
   toast('Papel de volta: a impressao continua.');
+  enviarHeartbeat();
 }
 
 /* ── IMPRESSÃO: liga/pausa (pausa PERSISTIDA — sobrevive a restart) ── */

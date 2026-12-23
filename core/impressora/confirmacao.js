@@ -660,6 +660,7 @@ module.exports = {
   registrarErro,
   enviarResultado,
   enviosPendentes,
+  enviarHeartbeat,
   startHeartbeat,
   stopHeartbeat,
   sanitizarLinha,

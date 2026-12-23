@@ -15,10 +15,10 @@ const saiu = () => impressos.map((o) => `${/Pedido \d+/.exec(o.msg)[0]}${o.msg.i
 test('"2ª VIA" entra no topo e o resto do cupom fica idêntico', () => {
   for (const html of ['<title>jv-1-1</title><style>.a{}</style><div class="a">Pedido</div>', '<!DOCTYPE html><title>jv-1-1</title><html><head></head><body class="x"><p>Pedido</p></body></html>', '<div>só</div>']) {
     const out = guarda.comSegundaVia(html);
-    const faixa = /<div style="font-family:Arial.*?papel<\/div><\/div>/.exec(out);
+    const faixa = /<div style="white-space:normal.*?FEITO<\/div><\/div>/.exec(out);
     assert.ok(faixa && faixa[0].includes('2ª VIA'));
     assert.equal(out.replace(faixa[0], ''), html);
-    if (html.includes('<body')) assert.ok(out.indexOf('2ª VIA') > out.indexOf('<body'));
+    for (const antes of ['<body', '</style>', '</title>']) assert.ok(out.indexOf('2ª VIA') > out.indexOf(antes));
   }
 });
 

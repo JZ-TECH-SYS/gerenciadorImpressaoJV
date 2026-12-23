@@ -84,15 +84,19 @@ function guardar(cupom) {
   faltar(cupom.impressora);
 }
 
-const FAIXA = '<div style="font-family:Arial,sans-serif;text-align:center;border:3px solid #000;padding:4px;margin:0 0 8px">'
-  + '<div style="font-size:26px;font-weight:bold">2ª VIA</div><div style="font-size:13px">A primeira saiu cortada: acabou o papel</div></div>';
+// white-space: o cupom é "pre", e linha mais larga que o papel faz o Chromium encolher a página inteira
+const FAIXA = '<div style="white-space:normal;font-family:Arial,sans-serif;line-height:1.2;text-align:center;font-weight:bold;border:3px solid #000;padding:4px;margin:0 0 8px">'
+  + '<div style="font-size:26px">2ª VIA</div><div style="font-size:13px">A 1ª SAIU CORTADA: ACABOU O PAPEL.<br>CONFIRA SE JÁ NÃO ESTÁ SENDO FEITO</div></div>';
 
-/** A faixa entra no começo do corpo; o resto do cupom fica idêntico. */
+/** A faixa entra no começo do corpo (o mesmo lugar da faixa de reenvio do sistema); o resto do cupom fica idêntico. */
 function comSegundaVia(html) {
   const corpo = /<body[^>]*>/i.exec(html);
-  if (corpo) return html.slice(0, corpo.index + corpo[0].length) + FAIXA + html.slice(corpo.index + corpo[0].length);
-  const cabeca = /^\s*(?:<!doctype[^>]*>)?\s*(?:<title>[^<]*<\/title>)?/i.exec(html);
-  return html.slice(0, cabeca[0].length) + FAIXA + html.slice(cabeca[0].length);
+  const estilo = html.toLowerCase().lastIndexOf('</style>');
+  let pos;
+  if (corpo) pos = corpo.index + corpo[0].length;
+  else if (estilo >= 0) pos = estilo + '</style>'.length;
+  else [{ length: pos }] = /^\s*(?:<!doctype[^>]*>)?\s*(?:<title>[^<]*<\/title>)?/i.exec(html);
+  return html.slice(0, pos) + FAIXA + html.slice(pos).trimStart(); // espaço solto depois do <style> viraria linha em branco
 }
 
 const tirar = (c) => store.set(CHAVE, lista().filter((x) => x.id !== c.id));
