@@ -158,3 +158,12 @@ details summary { cursor: pointer; font-weight: 600; }
 details p { margin: 6px 0 0 14px; }
 
 hr { border-color: var(--line); opacity: 1; margin: 18px 0; }
+
+/* aba Papel (v5.1) */
+.papel-estado { font-size: 1.25rem; margin: 4px 0 8px; }
+.papel-lista { padding-left: 18px; }
+.papel-teste { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.papel-teste .muted { display: block; }
+.papel-resultado { grid-column: 1 / -1; margin: 0; }
+.papel-resultado.passou { color: #5dd39e; }
+.papel-resultado.falhou { color: #ff8a80; }

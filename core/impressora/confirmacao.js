@@ -12,10 +12,10 @@
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const Store = require('electron-store');
 const { info, warn } = require('../utils/printerLogger');
 const { LOG_DIR, getLogDateKey } = require('../utils/logger');
+const { runPowerShell, psTexto } = require('../utils/powershell');
 const tokenDoComputador = require('../api/tokenDoComputador');
 
 const { maquina, VERSAO } = tokenDoComputador;
@@ -35,32 +35,6 @@ function injetarTitulo(html, documento) {
   const pos = doctype ? doctype[0].length : 0;
   return html.slice(0, pos) + tag + html.slice(pos);
 }
-
-// ── PowerShell (mesmo estilo do listarImpressoras) ─────────────────
-// execFile sem shell: nada de aspas do cmd. Timeout mata o processo e a janela
-// fica oculta (sem pisca-pisca de console a cada consulta).
-const PS_PREFIXO = "$ProgressPreference = 'SilentlyContinue'; "
-  + 'try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}; '
-  + "$ErrorActionPreference = 'Stop'; ";
-
-function runPowerShell(script, timeoutMs = 4000) {
-  return new Promise((resolve, reject) => {
-    if (!isWindows) {
-      reject(new Error('PowerShell indisponível fora do Windows'));
-      return;
-    }
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', PS_PREFIXO + script],
-      { timeout: timeoutMs, windowsHide: true },
-      (err, stdout) => (err ? reject(err) : resolve(String(stdout)))
-    );
-  });
-}
-
-// Texto entre aspas simples do PowerShell (aspas simples, inclusive as
-// tipográficas, viram duplas).
-const psTexto = (s) => `'${String(s).replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`;
 
 const scriptJobs = (impressora) => `Get-PrintJob -PrinterName ${psTexto(impressora)} `
   + "| Select-Object Id, DocumentName, @{n='JobStatus';e={[string]$_.JobStatus}} "
@@ -104,6 +78,12 @@ function statusImpressora(p = {}) {
   return 'Desconhecido';
 }
 
+/** v5.1: o que a própria impressora respondeu vale mais que o estado do Windows. */
+function comPapel({ papel }) {
+  const status = { sem: 'Sem papel', tampa: 'Tampa aberta', pouco: 'Pouco papel' }[papel];
+  return { status, offline: false, erro: papel === 'pouco' ? null : status };
+}
+
 function impressoraHeartbeat(p) {
   const status = statusImpressora(p);
   return {
@@ -131,6 +111,8 @@ const ERRO_IMPRESSORA = {
   Parada: 'impressora parada',
 };
 
+const DEMORA_MS = 8000; // v5.1: tanto tempo na fila pode ser bobina trocada às pressas (cupom em dois pedaços)
+
 /**
  * Decide o destino de UM trabalho que o webContents.print já entregou ao
  * Windows. Puro: PowerShell, espera e relógio são injetados (testável sem
@@ -154,6 +136,7 @@ async function rastrearJob({
   let jobStatus = null;
   const fim = (resultado, extra) => ({
     resultado, etapa: null, erro: null, confirmacao: null, ...extra, visto_na_fila: visto, job_status: jobStatus,
+    ...(resultado === 'impresso' && inicio !== null && agora() - inicio > DEMORA_MS && { demorou: true }),
   });
   try {
     const nome = casaDocumento(documento);
@@ -190,7 +173,7 @@ async function rastrearJob({
 }
 
 // ── Resultado por idprint (contrato §2) ────────────────────────────
-const FORCA = ['indisponivel', 'status_impressora', 'fila_windows'];
+const FORCA = ['indisponivel', 'status_impressora', 'fila_windows', 'sensor_papel']; // v5.1: a impressora disse que tem papel
 
 /** Junta as vias de uma entrega numa resposta só. */
 function agregarResultados(detalhe) {
@@ -276,19 +259,26 @@ async function enviarHeartbeat() {
   try {
     if (!tokenDoComputador.credencial()) return;
     let impressoras = [];
+    const papel = require('./guardaPapel').estado(); // aqui dentro: os dois módulos se usam
+    const pausada = store.get('impressao_pausadaPeloUsuario') === true;
+    const parou = papel.segurando && !pausada; // a fila está parada por falta de papel
     try {
       // 20 s: o 1º heartbeat sai na abertura, com o PowerShell frio (em 4 s o painel ficava
       // "sem impressoras"); não segura nada, a impressão não espera por ele.
-      impressoras = listaJson(await runPowerShell(SCRIPT_IMPRESSORAS, 20000)).map(impressoraHeartbeat);
+      impressoras = listaJson(await runPowerShell(SCRIPT_IMPRESSORAS, 20000)).map(impressoraHeartbeat)
+        .map((p) => (p.nome === papel.impressora && papel.papel && papel.papel !== 'ok' ? { ...p, ...comPapel(papel) } : p));
     } catch (_e) { impressoras = []; }
     const res = await postApi('impressao/heartbeat', {
       so: process.platform,
       impressora_padrao: store.get('printer') || null,
       papel_mm: Number(store.get('printer_paper_mm')) || null,
-      pausada: store.get('impressao_pausadaPeloUsuario') === true,
+      pausada,
       impressoras,
       ultimos_erros: ultimosErros,
       vias_travadas: viasTravadas(),
+      sensor: papel.ignorado ? 'desligado' : papel.sensor,
+      sem_papel: parou ? (papel.muda && 'muda') || papel.papel : null, // 'sem' | 'tampa' | 'muda' (não responde)
+      esperando_papel: papel.esperando,
     }, 5000);
     if (res && !res.ok) throw new Error(`HTTP ${res.status}`);
     if (res) await tokenDoComputador.trocarSeVeioNovo(res); // v5.0: troca dos 30 dias
@@ -380,6 +370,8 @@ function decidirTardios(lista, leituras, agora) {
         idprint: t.idprint,
         status: removida ? 'erro' : 'impresso',
         impressora: (removida || vias[0]).impressora || null,
+        ...(vias[0].prova && { prova: vias[0].prova }),
+        ...(removida?.erro && { erro: removida.erro }),
         saiu_em: Math.max(...vias.map((v) => v.saiu_em)),
       });
     }
@@ -447,8 +439,8 @@ async function enviarTardio(e) {
       impressora: e.impressora,
       atraso_ms: Math.max(0, Date.now() - e.saiu_em), // a API grava a hora em que a via saiu
       ...(e.status === 'impresso'
-        ? { confirmacao: 'fila_windows' }
-        : { etapa: 'removido', erro: 'tirada da fila do Windows sem imprimir' }),
+        ? { confirmacao: e.prova || 'fila_windows' }
+        : { etapa: 'removido', erro: e.erro || 'tirada da fila do Windows sem imprimir' }),
     }, 5000);
     if (!res || res.status >= 500) return false;
     info(res.ok ? 'Via travada saiu da fila do Windows: API avisada' : 'API recusou o aviso da via travada', {
@@ -522,6 +514,19 @@ function vigiarTardio(idprint, detalhe) {
   } catch (e) {
     warn('Falha ao guardar via travada', { metadata: { idprint, error: e?.message || String(e) } });
   }
+}
+
+/**
+ * v5.1: terminou a comanda que esperou papel (`detalhe` = o destino de cada via). A que ficou presa na fila do Windows
+ * segue a vigia de sempre; o resto vai pela mesma lista do tardio, que é gravada e repete até a API responder.
+ */
+function avisarGuardado(idprint, detalhe) {
+  const falhas = detalhe.filter((d) => d.resultado === 'erro');
+  if (falhas.length && falhas.every((d) => d.etapa === 'spooler' && d.visto_na_fila)) { vigiarTardio(idprint, detalhe); return; }
+  const r = agregarResultados(detalhe);
+  const via = { impressora: r.impressora, documento: null, ultimo: null, saiu_em: Date.now(), removida: falhas.length > 0, prova: r.confirmacao, erro: r.erro };
+  store.set(CHAVE_TARDIOS, [...listaTardios().filter((t) => t.idprint !== idprint), { idprint, desde: Date.now(), vias: [via] }].slice(-200));
+  agendarTardios();
 }
 
 const SCRIPT_TODAS_AS_FILAS = 'Get-Printer | ForEach-Object { Get-PrintJob -PrinterName $_.Name -ErrorAction SilentlyContinue } '
@@ -665,6 +670,7 @@ module.exports = {
   registrarErro,
   enviarResultado,
   enviosPendentes,
+  enviarHeartbeat,
   startHeartbeat,
   stopHeartbeat,
   sanitizarLinha,
@@ -675,6 +681,7 @@ module.exports = {
   intervaloTardios,
   viasTravadas,
   vigiarTardio,
+  avisarGuardado,
   adotarTravadas,
   passoTardios,
   startVigiaTardia,

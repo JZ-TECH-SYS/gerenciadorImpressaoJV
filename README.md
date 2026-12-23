@@ -15,6 +15,9 @@ JZ TECH ZAP. Cada computador tem o **próprio token**, que só imprime as comand
   - Windows: `webContents.print({ silent: true })` num processo filho com limite de tempo.
   - Linux: ESC/POS local + CUPS (`lp`).
 - Confirmação do papel, heartbeat (60 s), vias travadas e logs sob comando: `core/impressora/confirmacao.js`
+- Falta de papel (v5.1): `sensorPapel.js` pergunta à impressora, `guardaPapel.js` segura a fila e reimprime o cupom
+  cortado com "2ª VIA" (só na loja que passou no teste sem papel; nas outras é tudo como na 5.0), `testePapel.js` é a
+  aba Papel (`core/impressora/`; o porquê em `docs/impressao/sensor-de-papel.md`)
 - Credencial da API: `core/api/tokenDoComputador.js`
 
 ## Token do computador (v5.0)

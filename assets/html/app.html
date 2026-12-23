@@ -17,6 +17,7 @@
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="inicio">Início</button>
       <button class="tab" data-tab="impressao">Impressão</button>
+      <button class="tab" data-tab="papel">Papel</button>
       <button class="tab" data-tab="config">Configurações</button>
       <button class="tab" data-tab="ajuda">Ajuda</button>
     </nav>
@@ -32,7 +33,10 @@
           <h1 id="sem-titulo">Verificando o sistema…</h1>
           <p id="sem-explicacao">Aguarde um instante.</p>
         </div>
-        <button id="sem-acao" class="btn btn-primary btn-lg d-none"></button>
+        <div class="botoes-coluna">
+          <button id="sem-acao" class="btn btn-primary btn-lg d-none"></button>
+          <button id="sem-acao2" class="btn btn-outline-secondary btn-sm d-none"></button>
+        </div>
       </div>
 
       <div class="cards">
@@ -88,6 +92,50 @@
       </div>
     </section>
 
+    <!-- ══ PAPEL (v5.1): a impressora diz se tem papel ══ -->
+    <section class="pane" id="pane-papel">
+      <div class="duas-colunas">
+        <div class="bloco">
+          <h2>Papel da impressora</h2>
+          <div class="papel-estado"><span class="dot" id="papel-dot"></span> <strong id="papel-agora">—</strong></div>
+          <p class="muted" id="papel-como">—</p>
+          <div class="linha-entre d-none" id="papel-usar">
+            <span>Segurar os pedidos quando ela disser que acabou</span>
+            <label class="switch"><input type="checkbox" id="sw-papel" aria-label="Segurar os pedidos quando a impressora disser que acabou o papel"><span class="slider"></span></label>
+          </div>
+          <h2 class="mt-4">O que acontece quando acaba</h2>
+          <p class="muted">Só depois que a impressora passar no teste 2, ao lado. Antes disso o sistema imprime como sempre.</p>
+          <ul class="muted papel-lista">
+            <li>Os pedidos novos esperam no sistema. Nenhum se perde.</li>
+            <li>Este computador apita e mostra o aviso até trocar a bobina. Impressora desligada ou de tampa aberta também avisa.</li>
+            <li>O cupom que saiu cortado sai de novo, inteiro, com <strong>2ª VIA</strong> no topo.</li>
+          </ul>
+        </div>
+        <div class="bloco">
+          <h2>Teste com a sua impressora</h2>
+          <p class="muted">Faça na ordem, com a loja parada. Leva 2 minutos.</p>
+          <div class="papel-teste" data-cenario="com_papel">
+            <div><strong>1. Com papel</strong><span class="muted">Deixe a bobina no lugar e a tampa fechada.</span></div>
+            <button class="btn btn-success">Testar</button><p class="papel-resultado"></p>
+          </div>
+          <div class="papel-teste" data-cenario="sem_papel">
+            <div><strong>2. Sem papel</strong><span class="muted">Tire a bobina, feche a tampa e clique.</span></div>
+            <button class="btn btn-success">Testar</button><p class="papel-resultado"></p>
+          </div>
+          <div class="papel-teste" data-cenario="acabar_no_meio">
+            <div><strong>3. Acabou no meio</strong><span class="muted">Coloque a bobina, clique e abra a tampa enquanto imprime. Só feche quando aparecer a resposta aqui.</span></div>
+            <button class="btn btn-success">Imprimir cupom comprido</button><p class="papel-resultado"></p>
+          </div>
+          <h2 class="mt-4">Simulação, sem mexer na bobina</h2>
+          <div class="papel-teste" data-cenario="simular">
+            <div><strong>Fingir que acabou</strong><span class="muted">Imprime um cupom curto e mostra o aviso, a fila esperando e a 2ª VIA.</span></div>
+            <button class="btn btn-outline-info">Simular</button><p class="papel-resultado"></p>
+          </div>
+          <button id="btn-papel-trocado" class="btn btn-primary d-none">Pronto, troquei o papel</button>
+        </div>
+      </div>
+    </section>
+
     <!-- ══ CONFIGURAÇÕES ══ -->
     <section class="pane" id="pane-config">
       <div class="duas-colunas">
@@ -125,6 +173,7 @@
 
           <h2 class="mt-4">Perguntas frequentes</h2>
           <details><summary>Os pedidos não estão saindo na impressora.</summary><p class="muted">Veja a aba Início: se aparecer um aviso, ele diz o motivo. Confira papel, energia e cabo da impressora e use o Teste de impressão na aba Impressão.</p></details>
+          <details><summary>Acabou o papel no meio de um pedido. E agora?</summary><p class="muted">Se a aba Papel diz "Ela avisa quando acaba", é só trocar a bobina: o cupom cortado sai de novo, inteiro, com 2ª VIA no topo, e os pedidos que esperavam saem em seguida. Se não diz, confira os últimos pedidos na tela Pedidos e reimprima o que faltou.</p></details>
           <details><summary>Apareceu uma tela pedindo usuário e senha.</summary><p class="muted">Use o mesmo usuário e a mesma senha que você usa no sistema. Ela aparece na primeira instalação ou quando este computador é desconectado no sistema. Os pedidos ficam guardados no sistema enquanto isso.</p></details>
           <details><summary>Preciso deixar o computador ligado?</summary><p class="muted">Sim — a impressão acontece neste computador. O aplicativo inicia sozinho com o Windows e fica na bandeja, perto do relógio.</p></details>
           <details><summary>Como atualizo o sistema?</summary><p class="muted">Sozinho: o app busca atualização a cada 45 minutos e instala quando não há impressão em andamento. O botão em Configurações força a busca na hora.</p></details>

@@ -20,6 +20,12 @@ contextBridge.exposeInMainWorld('api', {
   togglePrinting: () => ipcRenderer.invoke('app:togglePrinting'),
   openAjudaArquivo: () => ipcRenderer.invoke('app:openAjudaArquivo'),
 
+  // ── papel (v5.1) ──
+  testarPapel: (cenario) => ipcRenderer.invoke('papel:testar', cenario),
+  usarSensorPapel: (sim) => ipcRenderer.invoke('papel:usar', sim),
+  imprimirAssimMesmo: () => ipcRenderer.invoke('papel:imprimirAssimMesmo'),
+  silenciarPapel: () => ipcRenderer.invoke('papel:silenciar'),
+
   // ── tela Conectar (v5.0): usuário e senha do sistema → token deste computador ──
   conectar: (nome, senha) => ipcRenderer.invoke('conexao:entrar', { nome, senha })
 });

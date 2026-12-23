@@ -2,11 +2,14 @@
 const consultarTickets = require('./consultarTickets');
 const imprimirHTML     = require('../impressora/imprimirHtml');
 const confirmacao      = require('../impressora/confirmacao');
+const sensorPapel      = require('../impressora/sensorPapel');
+const guardaPapel      = require('../impressora/guardaPapel');
 const Store            = require('electron-store');
 const { info, warn, error, debug } = require('../utils/printerLogger');
 
 const store = new Store();
 let ativo   = false;
+let rodando = false; // um laço só: pausar e retomar no meio de um cupom não abre o segundo
 // v4.2.3: no Windows o imprimirHTML roda num processo filho com limite de tempo: uma
 // impressão travada não para mais este laço (a Capucho ficou 6 min sem consultar a fila).
 // v4.1: true durante um ciclo (consulta + impressão + rastreio). O updater
@@ -44,9 +47,9 @@ function getPrintingStatus() {
   };
 }
 
-/** v4.1: true enquanto há ciclo de impressão ou resultado a caminho da API. */
+/** v4.1: true enquanto há ciclo de impressão ou resultado a caminho da API (v5.1: ou cupom esperando papel). */
 function isPrinting() {
-  return ocupado || confirmacao.enviosPendentes() > 0;
+  return ocupado || confirmacao.enviosPendentes() > 0 || guardaPapel.segurando();
 }
 
 // Uma via do `detalhe` do POST impressao/resultado; `r` sobrescreve os padrões.
@@ -92,12 +95,19 @@ function markTicketAsPrinted(ticketKey, now = Date.now()) {
 async function startWatcher() {
   if (ativo) return;
   ativo = true;
+  if (rodando) return; // o de antes ainda está no cupom: ele mesmo continua
+  rodando = true;
+  try { await laco(); } finally { rodando = false; } // caiu por um erro: pausar e retomar liga de novo
+}
 
+async function laco() {
   info('🔁 Iniciando watcher de impressão…', {
     metadata: { area: 'ticketWatcher' }
   });
 
   while (ativo) {
+    // v5.1: sem papel não busca pedido: eles esperam no sistema, em vez de sair cortados
+    if (guardaPapel.segurando()) { await delay(1000); continue; }
     ocupado = true;
     try {
       const { tickets, idprint, confirmar, cmd } = await consultarTickets();
@@ -122,6 +132,7 @@ async function startWatcher() {
         let printerName = null;
         let documento = null;
         let via = null; // destino desta via (só vai para a API com `reportar`)
+        let soltarVez = () => {}; // v5.1: ninguém pergunta à impressora enquanto ela imprime
         try {
           // Cada item agora é { texto: "...", impressora: "nome" ou null }
           const textoParaImprimir = item.texto || item; // Compatibilidade com formato antigo
@@ -205,7 +216,18 @@ async function startWatcher() {
           // Windows + confirmar: o <title> vira o nome do trabalho na fila.
           documento = reportar && process.platform === 'win32' ? `jv-${idprint}-${indice + 1}` : null;
           const msg = documento ? confirmacao.injetarTitulo(textoParaImprimir, documento) : textoParaImprimir;
-          const resultado = await imprimirHTML({ msg, printerName, paperWidthMm: Number(store.get('printer_paper_mm')) || null });
+          const largura = Number(store.get('printer_paper_mm')) || null;
+          const cupom = {
+            idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg,
+            // a via anterior desta comanda que falhou de outro jeito: o "saiu" desta não pode apagar o erro daquela
+            detalhe: detalhe.filter((d) => d.resultado === 'erro' && d.etapa !== 'papel'),
+          };
+          if (guardaPapel.segurando() || !(await guardaPapel.temPapel(printerName))) {
+            via = { resultado: 'erro', etapa: 'papel', erro: guardaPapel.guardar({ ...cupom, vias: 0 }) };
+            continue;
+          }
+          soltarVez = await sensorPapel.pegar();
+          const resultado = await imprimirHTML({ msg, printerName, paperWidthMm: largura });
           // Chegou ao spooler/CUPS: daqui em diante nunca é "antes_spooler"
           // (reentregar duplicaria o papel).
           via = { resultado: 'impresso', confirmacao: 'indisponivel' };
@@ -224,6 +246,11 @@ async function startWatcher() {
           if (documento) {
             // Windows + confirmar: rastreio da fila (limitado a ~12 s; nunca lança).
             via = await confirmacao.rastrearJob({ impressora: printerName, documento });
+            soltarVez();
+            const inteiro = await guardaPapel.saiuInteiro(printerName);
+            if (inteiro === false) {
+              via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: guardaPapel.guardar({ ...cupom, vias: 1 }) };
+            } else guardaPapel.provar(printerName, via, inteiro);
             info('Resultado da via na fila', { metadata: { idprint, documento, impressora: printerName, ...via } });
             if (via.resultado === 'erro') {
               ultimoErroImpressao = { em: new Date().toISOString(), erro: via.erro, ticket: ticketRef };
@@ -252,6 +279,7 @@ async function startWatcher() {
             if (via.resultado === 'erro') confirmacao.registrarErro(via.erro, idprint);
           }
         } finally {
+          soltarVez();
           if (via) detalhe.push(novaVia(printerName, documento, inicio, via));
         }
       }

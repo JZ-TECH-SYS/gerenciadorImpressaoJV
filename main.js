@@ -16,7 +16,8 @@ const {
   Notification,
   dialog,
   ipcMain,
-  crashReporter
+  crashReporter,
+  shell
 } = require('electron');
 
 // Estabilidade com drivers de impressora térmica (EPSON TM-T etc.):
@@ -50,17 +51,20 @@ const {
 } = require('./core/utils/logger');
 const { startWatcher: startPrintWatcher, stopWatcher: stopPrintWatcher, getPrintingStatus, isPrinting } = require('./core/api/ticketWatcher');
 const {
-  startHeartbeat: startPrintHeartbeat, stopHeartbeat: stopPrintHeartbeat, startVigiaTardia, stopVigiaTardia,
+  enviarHeartbeat, startHeartbeat: startPrintHeartbeat, stopHeartbeat: stopPrintHeartbeat, startVigiaTardia, stopVigiaTardia,
 } = require('./core/impressora/confirmacao');
 const tokenDoComputador = require('./core/api/tokenDoComputador');
 const { limparMyZap } = require('./core/limparMyZap');
 const { openLogViewer } = require('./core/windows/logViewer');
-const { createAppWindow } = require('./core/windows/appWindow');
+const { createAppWindow, getAppWindow } = require('./core/windows/appWindow');
 const trayManager = require('./core/windows/tray');
 const { registerPrinterHandlers } = require('./core/ipc/printers');
 const { attachAutoUpdaterHandlers, checkForUpdates, getUpdaterStatus } = require('./core/updater');
 const { offerPerUserMigration, redirectToPerUserIfInstalled } = require('./core/migracaoInstalador');
 const imprimirHTML = require('./core/impressora/imprimirHtml');
+const sensorPapel = require('./core/impressora/sensorPapel');
+const guardaPapel = require('./core/impressora/guardaPapel');
+const { testar: testarPapel } = require('./core/impressora/testePapel');
 
 // v5.0: a tela Conectar (usuário e senha) mora na aba Configurações da janela única.
 const abrirConectar = () => createAppWindow('config');
@@ -98,6 +102,38 @@ function rebuildTrayMenu() {
   trayManager.rebuildMenu();
 }
 
+/* ── PAPEL (v5.1): acabou → janela por cima, aviso do Windows e apito até trocar a bobina ── */
+let campainha = null;
+function silenciarPapel() { clearInterval(campainha); campainha = null; }
+
+function avisarFaltaDePapel(estado) {
+  let motivo = 'Acabou o papel da impressora. Troque a bobina:';
+  if (estado.papel === 'tampa') motivo = 'A tampa da impressora esta aberta:';
+  if (estado.muda) motivo = 'A impressora nao responde. Confira se esta ligada e com papel:';
+  toast(`${motivo} os pedidos esperam e saem sozinhos.`);
+  // por cima de tudo, sem roubar o teclado de quem está no caixa
+  createAppWindow('inicio', { semFoco: true }).setAlwaysOnTop(true);
+  silenciarPapel();
+  shell.beep();
+  const ate = Date.now() + 30 * 60 * 1000; // loja que já fechou: não apita a noite inteira (o aviso fica na tela)
+  campainha = setInterval(() => (Date.now() < ate ? shell.beep() : silenciarPapel()), 4000);
+  enviarHeartbeat(); // a tela Pedidos avisa na hora, sem esperar o sinal de 60 s (nunca lança)
+}
+
+// a virada para "pouco papel", uma vez por bobina
+const avisarPoucoPapel = () => toast('O papel da impressora esta acabando. Deixe outra bobina por perto.');
+
+function calarAvisoDePapel() {
+  silenciarPapel();
+  getAppWindow()?.setAlwaysOnTop(false);
+}
+
+function papelVoltou(estado) {
+  calarAvisoDePapel();
+  toast(estado.ignorado ? 'Imprimindo sem conferir o papel.' : 'Papel de volta: a impressao continua.');
+  enviarHeartbeat();
+}
+
 /* ── IMPRESSÃO: liga/pausa (pausa PERSISTIDA — sobrevive a restart) ── */
 function isImpressaoPausadaPeloUsuario() {
   return store.get('impressao_pausadaPeloUsuario') === true;
@@ -119,6 +155,7 @@ function setImpressaoPausada(pausada) {
   if (pausada) {
     printing = false;
     stopPrintWatcher();
+    calarAvisoDePapel(); // pausada, a tela fala da pausa
     toast('Impressao automatica pausada.');
     info('Impressao pausada pelo usuario');
   } else {
@@ -340,6 +377,9 @@ if (!hasSingleInstanceLock) {
       });
     }, 60 * 1000);
 
+    // v5.1: descobre como a impressora responde e retoma o que ficou guardado por falta de papel (antes de buscar pedido novo).
+    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou, aoAcabar: avisarPoucoPapel }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
+
     // IMPRESSÃO: liga imediatamente se configurada.
     if (startPrintingIfConfigured('boot')) {
       toast('Servico de impressao iniciado');
@@ -368,6 +408,8 @@ if (!hasSingleInstanceLock) {
   app.on('window-all-closed', (e) => e.preventDefault());
 
   app.on('before-quit', () => {
+    silenciarPapel();
+    guardaPapel.parar(); // o que ficou guardado está gravado: sai na próxima abertura
     try { stopPrintWatcher(); } catch (_e) { /* melhor esforco */ }
     try { stopPrintHeartbeat(); } catch (_e) { /* melhor esforco */ }
     try { stopVigiaTardia(); } catch (_e) { /* melhor esforco */ }
@@ -399,7 +441,8 @@ if (!hasSingleInstanceLock) {
         impressora: String(store.get('printer') || ''),
         larguraPapelMm: Number(store.get('printer_paper_mm')) || null,
         configurada: hasValidConfigImpressao()
-      }
+      },
+      papel: guardaPapel.estado()
     };
   });
 
@@ -420,13 +463,22 @@ if (!hasSingleInstanceLock) {
 
   ipcMain.handle('printers:setDefault', (_e, printerName) => {
     const nome = String(printerName || '').trim();
+    const antiga = String(store.get('printer') || '');
     store.set('printer', nome);
     info('Impressora padrao definida pelo usuario', { metadata: { printer: nome } });
     if (nome) {
+      guardaPapel.trocarImpressora(antiga, nome); // v5.1: o que esperava papel na antiga sai na nova
       startPrintingIfConfigured('printer_saved');
+      sensorPapel.descobrir(nome).catch(() => {});
     }
     return { status: 'success', printer: nome };
   });
+
+  // ── papel (v5.1) ──
+  ipcMain.handle('papel:testar', (_e, cenario) => testarPapel(cenario));
+  ipcMain.handle('papel:usar', (_e, sim) => sensorPapel.usar(String(store.get('printer') || ''), sim === true));
+  ipcMain.handle('papel:imprimirAssimMesmo', () => guardaPapel.imprimirAssimMesmo());
+  ipcMain.handle('papel:silenciar', () => silenciarPapel());
 
   // Teste fisico de 1 clique — usa EXATAMENTE o mesmo caminho da producao
   // (imprimirHtml), na impressora padrao configurada.
@@ -445,12 +497,13 @@ if (!hasSingleInstanceLock) {
       <hr>
       <p>Se voce esta lendo isto,<br>a impressao esta funcionando.</p>
     </div>`;
+    const soltarVez = await sensorPapel.pegar(); // v5.1: ninguém pergunta do papel enquanto imprime
     try {
       const resultado = await imprimirHTML({ msg: html, printerName, paperWidthMm: Number(store.get('printer_paper_mm')) || null });
       return { status: 'success', message: `Teste enviado (job ${resultado.jobId}).` };
     } catch (err) {
       return { status: 'error', message: `Falha no teste: ${err?.message || err}` };
-    }
+    } finally { soltarVez(); }
   });
 
   ipcMain.handle('app:checkUpdates', async () => {
@@ -477,7 +530,6 @@ if (!hasSingleInstanceLock) {
   ipcMain.handle('app:openLogsFolder', () => { abrirPastaLogs(); return { status: 'success' }; });
   ipcMain.handle('app:openAjudaArquivo', () => {
     try {
-      const { shell } = require('electron');
       const caminho = criarArquivoAjuda();
       if (caminho) shell.openPath(caminho);
       return { status: 'success' };
@@ -506,6 +558,9 @@ if (!hasSingleInstanceLock) {
       add('Impressoes hoje', String(pr?.impressoesHoje ?? 0));
       if (pr?.ultimaImpressaoEm) add('Ultima impressao', `${pr.ultimaImpressaoEm} (ticket ${pr.ultimoTicketRef ?? '?'})`);
       if (pr?.ultimoErroImpressao) add('Ultimo erro de impressao', `${pr.ultimoErroImpressao.erro} (${pr.ultimoErroImpressao.em})`);
+      const pa = guardaPapel.estado();
+      add('Sensor de papel', pa.lingua ? `${pa.sensor} / ${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel && !pa.ignorado ? 'em uso' : 'fora de uso'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
+      if (pa.esperando) add('Cupons esperando papel', String(pa.esperando));
       const up = getUpdaterStatus();
       add('Update do app', `${up?.phase || 'idle'}${up?.percent ? ` ${up.percent}%` : ''}${up?.detail ? ` ${up.detail}` : ''}`);
     } catch (err) {

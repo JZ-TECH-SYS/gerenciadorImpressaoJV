@@ -86,12 +86,44 @@ function avaliar() {
       acao: { label: 'Retomar impressão', fn: alternarImpressao }
     };
   }
+  const papel = o.papel || {};
+  if (papel.segurando) {
+    const n = papel.esperando;
+    const guardados = n === 1 ? '1 cupom sai sozinho' : `${n} cupons saem sozinhos`;
+    const calar = { label: 'Parar o som', fn: () => window.api.silenciarPapel() };
+    if (papel.muda) {
+      return {
+        nivel: 'problema',
+        titulo: 'A impressora não está respondendo',
+        explicacao: `Confira se ela está ligada, com a bobina no lugar e a tampa fechada. Assim que ela responder, ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir.${papel.conferir ? ' Confira se o último cupom saiu inteiro: ele não se repete.' : ' Nada se perde.'}`,
+        acao: calar,
+        acao2: { label: 'Está tudo certo com ela, imprimir', fn: imprimirAssimMesmo }
+      };
+    }
+    return {
+      nivel: 'problema',
+      titulo: `${papel.simulando ? 'Simulação: ' : ''}${papel.papel === 'tampa' ? 'A tampa da impressora está aberta' : 'Acabou o papel da impressora'}`,
+      explicacao: `${papel.papel === 'tampa' ? 'Confira a bobina' : 'Troque a bobina'} e feche a tampa: ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
+      acao: papel.simulando ? { label: 'Pronto, troquei o papel', fn: () => rodarTeste('papel_trocado') } : calar,
+      // discreto de propósito: quem clica sem ter papel perde cupom
+      acao2: papel.simulando ? calar : { label: 'Tem papel, imprimir assim mesmo', fn: imprimirAssimMesmo }
+    };
+  }
   if (imp.ultimoErroImpressao && (Date.now() - new Date(imp.ultimoErroImpressao.em).getTime()) < 10 * 60 * 1000) {
     return {
       nivel: 'atencao',
       titulo: 'A última impressão falhou',
       explicacao: (imp.ultimoErroImpressao.erro || 'Erro na impressora') + '. Verifique papel/energia da impressora e faça um teste.',
       acao: { label: 'Testar impressão', fn: () => irParaAba('impressao') }
+    };
+  }
+
+  if (papel.papel === 'pouco') {
+    return {
+      nivel: 'atencao',
+      titulo: 'O papel está acabando',
+      explicacao: 'A impressora avisou que a bobina está no fim. Deixe outra por perto.',
+      acao: null
     };
   }
 
@@ -125,16 +157,14 @@ function renderTudo() {
   sem.className = `semaforo nivel-${st.nivel}`;
   $('sem-titulo').textContent = st.titulo;
   $('sem-explicacao').textContent = st.explicacao;
-  const btnAcao = $('sem-acao');
-  if (st.acao) {
-    btnAcao.textContent = st.acao.label;
-    btnAcao.onclick = st.acao.fn;
-    btnAcao.classList.remove('d-none');
-  } else {
-    btnAcao.classList.add('d-none');
+  for (const [id, acao] of [['sem-acao', st.acao], ['sem-acao2', st.acao2]]) {
+    const botao = $(id);
+    botao.classList.toggle('d-none', !acao);
+    if (acao) { botao.textContent = acao.label; botao.onclick = acao.fn; }
   }
 
   if (!o) return;
+  renderPapel(o.papel || {});
 
   // card e aba da conexão
   const empresa = cx.idempresa ? `empresa ${cx.idempresa}` : '';
@@ -246,6 +276,61 @@ $('btn-imp-teste').addEventListener('click', async () => {
     b.disabled = false; b.textContent = 'Teste de impressão';
   }
 });
+
+/* ── Papel (v5.1): a impressora diz se tem papel ── */
+const PAPEL_DIZ = {
+  ok: ['dot-ok', 'Tem papel'], pouco: ['dot-warn', 'Pouco papel'], sem: ['dot-bad', 'Sem papel'], tampa: ['dot-bad', 'Tampa aberta']
+};
+const PAPEL_CANAL = { serial: 'pela porta serial', usb: 'pela USB', rede: 'pela rede' };
+
+const PAPEL_SENSOR = { provado: ['dot-ok', 'Ela avisa quando acaba'], responde: ['dot-warn', 'Ela responde. Falta o teste 2'] };
+
+function renderPapel(p) {
+  const [dot, texto] = PAPEL_DIZ[p.papel] || PAPEL_SENSOR[p.sensor] || ['', 'Ela não avisa quando acaba'];
+  $('papel-dot').className = `dot ${dot}`;
+  $('papel-agora').textContent = p.simulando ? `${texto} (simulação)` : texto;
+  let como = 'Esta impressora ainda não respondeu sobre o papel. O sistema imprime normalmente, mas não tem como saber se o cupom saiu inteiro. Faça o teste 1.';
+  if (p.lingua) {
+    como = `${p.impressora} responde ${PAPEL_CANAL[p.canal?.tipo] || ''}${p.canal?.porta && p.canal.tipo !== 'rede' ? ` (${p.canal.porta})` : ''}, na língua ${p.lingua}. `
+      + ({
+        provado: 'Passou no teste sem papel: quando acabar, os pedidos esperam.',
+        responde: 'Falta o teste 2, sem papel. Até lá o sistema imprime como sempre e não segura nenhum pedido.',
+        desligado: 'O sistema não está usando essa resposta: imprime como sempre.'
+      }[p.sensor] || '');
+  }
+  if (p.ignorado) como = 'Por 12 horas o sistema imprime sem perguntar do papel: alguém mandou imprimir assim mesmo, ou ela acusou falta em três cupons seguidos. O teste 1 volta ao normal.';
+  $('papel-como').textContent = como;
+  $('btn-papel-trocado').classList.toggle('d-none', !p.simulando);
+  $('papel-usar').classList.toggle('d-none', !['provado', 'desligado'].includes(p.sensor)); // sem o teste 2 não há o que ligar
+  $('sw-papel').checked = p.sensor !== 'desligado';
+}
+
+async function rodarTeste(cenario) {
+  const caixa = document.querySelector(`.papel-teste[data-cenario="${cenario}"]`);
+  const botao = caixa?.querySelector('button');
+  const saida = caixa?.querySelector('.papel-resultado') || document.querySelector('.papel-teste[data-cenario="simular"] .papel-resultado');
+  if (botao) botao.disabled = true;
+  saida.className = 'papel-resultado';
+  saida.textContent = 'Testando…';
+  try {
+    const r = await window.api.testarPapel(cenario);
+    saida.textContent = `${r.ok ? '✔' : '✖'} ${r.texto}`;
+    saida.classList.add(r.ok ? 'passou' : 'falhou');
+  } catch (e) {
+    saida.textContent = '✖ Não deu para testar. Tente de novo.';
+    saida.classList.add('falhou');
+  } finally {
+    if (botao) botao.disabled = false;
+    pollOverview();
+  }
+}
+
+document.querySelectorAll('.papel-teste').forEach((caixa) => {
+  caixa.querySelector('button').addEventListener('click', () => rodarTeste(caixa.dataset.cenario));
+});
+$('btn-papel-trocado').addEventListener('click', () => rodarTeste('papel_trocado'));
+$('sw-papel').addEventListener('change', async (e) => { await window.api.usarSensorPapel(e.target.checked); pollOverview(); });
+async function imprimirAssimMesmo() { await window.api.imprimirAssimMesmo(); pollOverview(); }
 
 /* ── Configurações: tela Conectar (usuário e senha → token deste computador) ── */
 $('btn-outro-usuario').addEventListener('click', () => {
