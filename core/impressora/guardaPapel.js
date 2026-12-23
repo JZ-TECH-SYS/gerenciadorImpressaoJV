@@ -3,7 +3,7 @@
 //   sem papel antes do cupom  → não imprime, guarda e segura a fila (os pedidos esperam no sistema);
 //   acabou no meio            → não conta como impresso; guarda para sair de novo;
 //   voltou o papel            → sai tudo sozinho, na ordem; o cortado sai inteiro com "2ª VIA" no topo;
-//   ela calou enquanto segura → continua segurando (tampa aberta, desligada): quem solta é o papel ou a loja.
+//   ela calou (tampa aberta, desligada, cabo) → segura também, se já provou que responde: quem solta é o papel ou a loja.
 // Reimprimir sozinho só vale aqui (João, 22/12/2026: cupom repetido e marcado custa menos que pedido perdido); no resto
 // segue a regra de 25/11: quem decide reimprimir é a loja.
 // ponytail: segura a fila inteira, não por impressora — toda loja usa uma só (conferido em 22/12/2026).
@@ -18,20 +18,20 @@ const CHAVE = 'cupons_sem_papel'; // [{ id, idprint, documento, impressora, html
 const VALIDADE_MS = 12 * 60 * 60 * 1000;
 const RECENTE_MS = 2 * 60 * 1000; // viu papel há menos que isto: imprime sem perguntar de novo
 const MAX_TENTATIVAS = 3;
-const MUDA_MS = 30 * 1000; // segurando e sem resposta há mais que isto: a tela pede para conferir se está ligada
-const MAX_CORTES = 3; // bobina nenhuma acaba 3 vezes em 10 min: quem está errado é o sensor
+const MUDA_MS = 30 * 1000; // sem resposta há mais que isto: segura, e a tela pede para conferir se está ligada
+const MAX_CORTES = 3; // bobina nenhuma acaba 3 vezes seguidas em 10 min, sem um cupom inteiro no meio: quem está errado é o sensor
 const CORTES_MS = 10 * 60 * 1000;
 const POUCO_MS = 30 * 60 * 1000;
 const VOLTA_MS = 3000;
 const DEMORA_MS = 10 * 60 * 1000;
 const SIMULACAO_MS = 3 * 60 * 1000;
 
-const acabou = (papel) => papel === 'sem' || papel === 'tampa';
+const acabou = (papel) => papel === 'sem' || papel === 'tampa' || papel === 'muda';
 const ultima = new Map(); // impressora → { papel, em }
 let falta = null; // { impressora, papel, desde, vista }
 let simulado = null; // { papel, ate }
 let ignorarAte = 0;
-let cortes = []; // horas dos últimos "acabou no meio"
+let cortes = []; // horas dos "acabou no meio" seguidos
 let avisouPouco = 0;
 let avisos = { aoFaltar() {}, aoVoltar() {}, aoAcabar() {} };
 let timer = null;
@@ -50,8 +50,7 @@ function avisar(qual) {
   try { avisos[qual](estado()); } catch (e) { warn('Papel: falha ao avisar', { metadata: { qual, error: e?.message || String(e) } }); }
 }
 
-async function ler(impressora, opcoes) {
-  const papel = simulando() ? simulado.papel : await sensor.ler(impressora, opcoes);
+function lembrar(impressora, papel) {
   if (!papel) return null;
   const antes = ultima.get(impressora)?.papel;
   ultima.set(impressora, { papel, em: Date.now() });
@@ -59,13 +58,29 @@ async function ler(impressora, opcoes) {
   if (papel === 'pouco' && antes !== 'pouco' && Date.now() - avisouPouco > POUCO_MS && sensor.confiavel(impressora)) { avisouPouco = Date.now(); avisar('aoAcabar'); }
   return papel;
 }
+const ler = async (impressora, opcoes) => lembrar(impressora, simulando() ? simulado.papel : await sensor.ler(impressora, opcoes));
+
+/**
+ * Quem já provou que responde e agora calou está desligada, sem cabo ou de tampa aberta: insiste 30 s e aí é 'muda'.
+ * null = não dá para concluir (nunca provou, ou quem não responde é o Windows): segue como na 5.0.
+ */
+async function insistir(impressora) {
+  if (simulando() || sensor.situacao(impressora) !== 'provado') return null;
+  for (const ate = Date.now() + MUDA_MS; ;) {
+    const { papel, canal } = await sensor.descobrir(impressora); // relê a porta: podem ter trocado no Windows
+    if (papel) return lembrar(impressora, papel);
+    if (!canal || !vale(impressora)) return null;
+    if (Date.now() >= ate) return lembrar(impressora, 'muda');
+    await new Promise((r) => { setTimeout(r, VOLTA_MS); });
+  }
+}
 
 /** Antes do cupom. true também para quem não tem sensor (segue como sempre foi). */
 async function temPapel(impressora) {
   if (!vale(impressora)) return true;
   const u = ultima.get(impressora);
   if (!simulando() && u && !acabou(u.papel) && Date.now() - u.em < RECENTE_MS) return true;
-  return !acabou(await ler(impressora, { confirma: true }));
+  return !acabou(await ler(impressora, { confirma: true }) || await insistir(impressora));
 }
 
 // Computador ligado antes da impressora: ninguém respondeu na abertura. Depois de um cupom ela está ligada: pergunta.
@@ -82,36 +97,50 @@ function ignorar(motivo) {
   warn('Papel: sensor ignorado por 12 h', { metadata: { impressora: falta?.impressora || null, motivo } });
 }
 
-/** Depois do cupom: true = a impressora confirma que ainda tem papel; false = acabou no meio; null = não respondeu. */
+/** Depois do cupom: true = a impressora confirma que ainda tem papel; false = acabou no meio (ou ela calou); null = não dá para saber. */
 async function saiuInteiro(impressora) {
   if (simulando()) return null; // ensaio: o pedido de verdade que estava saindo não vira 2ª via
   if (!vale(impressora)) { reaprender(impressora); return null; }
-  const papel = await ler(impressora, { vezes: 4, confirma: true }); // ~3 s: ela ainda imprime o que está na memória
-  if (!acabou(papel)) return papel ? true : null;
+  // ~3 s: ela ainda imprime o que está na memória
+  const logo = await ler(impressora, { vezes: 4, confirma: true });
+  const papel = logo || await insistir(impressora);
+  if (!acabou(papel)) {
+    if (!logo) return null; // calou e voltou: pode ter sido bobina trocada às pressas
+    cortes = [];
+    return true;
+  }
   cortes = [...cortes.filter((em) => Date.now() - em < CORTES_MS), Date.now()];
-  if (cortes.length >= MAX_CORTES) ignorar(`acusou "${papel}" em ${cortes.length} cupons em 10 min`);
+  if (cortes.length >= MAX_CORTES) ignorar(`acusou "${papel}" em ${cortes.length} cupons seguidos`);
   return false;
+}
+
+/** A prova mais forte, para a API: ela disse que tem papel e o cupom não ficou parado na fila do Windows. */
+function provar(impressora, via, inteiro) {
+  if (inteiro && !via.demorou && via.resultado === 'impresso' && sensor.situacao(impressora) === 'provado') via.confirmacao = 'sensor_papel';
 }
 
 /** `vista` = já ouvimos dela que falta papel (na abertura do app ainda não: pode ter voltado, ou estar desligada). */
 function faltar(impressora, vista = true) {
   if (falta) return;
   const papel = ultima.get(impressora)?.papel;
-  falta = { impressora, papel: acabou(papel) ? papel : 'sem', desde: Date.now(), vista: vista ? Date.now() : 0, avisado: vista };
+  falta = { impressora, papel: acabou(papel) ? papel : 'sem', desde: Date.now(), vista: vista && papel !== 'muda' ? Date.now() : 0, avisado: vista };
   agendar();
-  warn('Papel: acabou. Segurando os cupons até trocar a bobina', { metadata: { impressora, papel: falta.papel, simulado: simulando() } });
+  warn('Papel: segurando os cupons até a impressora voltar', { metadata: { impressora, papel: falta.papel, simulado: simulando() } });
   if (vista) avisar('aoFaltar');
 }
 
-/** Cupom que não saiu (`vias: 1` = saiu um pedaço). Sai sozinho quando o papel voltar. */
+/** Cupom que não saiu (`vias: 1` = saiu um pedaço). Sai sozinho quando ela voltar. Devolve o motivo, para a API. */
 function guardar(cupom) {
   store.set(CHAVE, [...lista(), { ...cupom, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, em: Date.now() }].slice(-50));
   faltar(cupom.impressora);
+  const { muda } = estado();
+  if (cupom.vias) return `${muda ? 'a impressora parou de responder neste cupom' : 'acabou o papel no meio do cupom'}: sai de novo com 2ª VIA`;
+  return muda ? 'impressora não responde: sai sozinho quando ela voltar' : 'impressora sem papel: sai sozinho quando trocar a bobina';
 }
 
 // white-space: o cupom é "pre", e linha mais larga que o papel faz o Chromium encolher a página inteira
 const FAIXA = '<div style="white-space:normal;font-family:Arial,sans-serif;line-height:1.2;text-align:center;font-weight:bold;border:3px solid #000;padding:4px;margin:0 0 8px">'
-  + '<div style="font-size:26px">2ª VIA</div><div style="font-size:13px">A 1ª SAIU CORTADA: ACABOU O PAPEL.<br>CONFIRA SE JÁ NÃO ESTÁ SENDO FEITO</div></div>';
+  + '<div style="font-size:26px">2ª VIA</div><div style="font-size:13px">A 1ª PODE TER SAÍDO CORTADA.<br>CONFIRA SE JÁ NÃO ESTÁ SENDO FEITO</div></div>';
 
 /** A faixa entra no começo do corpo (o mesmo lugar da faixa de reenvio do sistema); o resto do cupom fica idêntico. */
 function comSegundaVia(html) {
@@ -168,8 +197,8 @@ async function soltar(c) {
     const emUso = vale(c.impressora);
     if (inteiro === false) {
       if (emUso) return false;
-      via = { resultado: 'erro', etapa: 'papel', erro: 'a impressora acusa falta de papel toda vez, mesmo com bobina: confira se este cupom saiu' };
-    } else if (inteiro && via.resultado === 'impresso' && sensor.situacao(c.impressora) === 'provado') via.confirmacao = 'sensor_papel';
+      via = { resultado: 'erro', etapa: 'papel', erro: 'a impressora acusa falta de papel (ou cala) toda vez: confira se este cupom saiu' };
+    } else provar(c.impressora, via, inteiro);
     seguir = inteiro !== null || !emUso;
   }
   encerrar(c, { ...via, impressora: c.impressora, documento });
@@ -267,6 +296,6 @@ function iniciar(chamadas = {}) {
 function parar() { clearTimeout(timer); timer = null; }
 
 module.exports = {
-  iniciar, parar, temPapel, saiuInteiro, guardar, passo, estado, simular, imprimirAssimMesmo, voltarAPerguntar, trocarImpressora, comSegundaVia, ler,
+  iniciar, parar, temPapel, saiuInteiro, provar, guardar, passo, estado, simular, imprimirAssimMesmo, voltarAPerguntar, trocarImpressora, comSegundaVia, ler,
   segurando: () => Boolean(falta),
 };

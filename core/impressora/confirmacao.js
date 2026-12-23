@@ -111,6 +111,8 @@ const ERRO_IMPRESSORA = {
   Parada: 'impressora parada',
 };
 
+const DEMORA_MS = 8000; // v5.1: tanto tempo na fila pode ser bobina trocada às pressas (cupom em dois pedaços)
+
 /**
  * Decide o destino de UM trabalho que o webContents.print já entregou ao
  * Windows. Puro: PowerShell, espera e relógio são injetados (testável sem
@@ -134,6 +136,7 @@ async function rastrearJob({
   let jobStatus = null;
   const fim = (resultado, extra) => ({
     resultado, etapa: null, erro: null, confirmacao: null, ...extra, visto_na_fila: visto, job_status: jobStatus,
+    ...(resultado === 'impresso' && inicio !== null && agora() - inicio > DEMORA_MS && { demorou: true }),
   });
   try {
     const nome = casaDocumento(documento);

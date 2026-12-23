@@ -92,10 +92,12 @@ test('impressora de escritório não recebe pergunta sozinha; no teste da tela, 
 test('desligada na abertura não esquece o que já sabia; trocou de porta, esquece', async () => {
   conhecida({ canal: { tipo: 'serial', porta: 'COM3' } });
   const muda = (porta) => async (script) => (script.includes('Win32_Printer') ? JSON.stringify({ porta, largura: 80 }) : '');
-  await sensor.descobrir(IMP, { runPs: muda('COM3:') });
+  assert.deepEqual((await sensor.descobrir(IMP, { runPs: muda('COM3:') })).canal, { tipo: 'serial', porta: 'COM3' });
   assert.equal(sensor.situacao(IMP), 'provado');
-  await sensor.descobrir(IMP, { runPs: async () => { throw new Error('PowerShell frio'); } });
-  assert.equal(sensor.situacao(IMP), 'provado');
+  const frio = await sensor.descobrir(IMP, { runPs: async () => { throw new Error('PowerShell frio'); } });
+  assert.deepEqual([frio.canal, sensor.situacao(IMP)], [null, 'provado'], 'canal null: quem não respondeu foi o Windows');
+  const lixo = async (script) => (script.includes('Win32_Printer') ? JSON.stringify({ porta: 'COM3:', largura: 80 }) : (script.includes('@(5)') && '09') || '');
+  assert.deepEqual([(await sensor.descobrir(IMP, { runPs: lixo })).papel, sensor.saber(IMP).lingua], [null, 'escpos'], 'lixo de quem está ligando não vira outra língua');
   await sensor.descobrir(IMP, { runPs: muda('COM7:') });
   assert.equal(sensor.situacao(IMP), 'nao_responde');
 });

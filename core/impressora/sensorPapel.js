@@ -234,7 +234,9 @@ async function descobrir(impressora, { forcar = false, runPs = runPowerShell, wi
     if (!canal) throw new Error('ligada de um jeito que não deixa perguntar (compartilhada ou programa da marca)');
     const deCupom = Number(store.get('printer_paper_mm')) > 0 || (dados.largura > 0 && dados.largura <= LARGURA_CUPOM_MM);
     if (!forcar && !deCupom && !antes?.lingua) throw new Error('não parece impressora de cupom: só pergunta pelo teste da tela Papel');
-    for (const l of linguasDe(impressora)) {
+    // a que já se conhece só ouve a língua dela: o lixo de quem está ligando não pode virar outra língua
+    const conhecida = !forcar && antes?.viuPapel && JSON.stringify(canal) === JSON.stringify(antes.canal);
+    for (const l of conhecida ? [antes.lingua] : linguasDe(impressora)) {
       try { papel = pior(await exclusivo(() => perguntar(canal, l, { runPs }))); } catch (e) {
         motivo = `não deu para falar com ela por ${canal.host || canal.porta} (desligada ou com o cabo solto?)`;
         erro = String(e?.message || e).split('\n').slice(-4).join(' ').trim().slice(-300);
@@ -245,7 +247,7 @@ async function descobrir(impressora, { forcar = false, runPs = runPowerShell, wi
   const mesma = antes?.lingua && (!canal || JSON.stringify(canal) === JSON.stringify(antes.canal));
   if (!lingua && mesma) { // desligada na abertura (ou PowerShell frio): não esquece o que já sabia dela
     info('Sensor de papel: não respondeu agora; vale o que já se sabia', { metadata: { impressora, motivo, erro } });
-    return { papel: null, canal: antes.canal, lingua: antes.lingua, motivo };
+    return { papel: null, canal, lingua: antes.lingua, motivo }; // canal null = nem o Windows respondeu
   }
   guardar(impressora, { ...(mesma && antes.lingua === lingua ? antes : {}), canal, lingua });
   aprender(impressora, papel);

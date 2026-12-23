@@ -9,6 +9,7 @@ const { info, warn, error, debug } = require('../utils/printerLogger');
 
 const store = new Store();
 let ativo   = false;
+let rodando = false; // um laço só: pausar e retomar no meio de um cupom não abre o segundo
 // v4.2.3: no Windows o imprimirHTML roda num processo filho com limite de tempo: uma
 // impressão travada não para mais este laço (a Capucho ficou 6 min sem consultar a fila).
 // v4.1: true durante um ciclo (consulta + impressão + rastreio). O updater
@@ -94,6 +95,8 @@ function markTicketAsPrinted(ticketKey, now = Date.now()) {
 async function startWatcher() {
   if (ativo) return;
   ativo = true;
+  if (rodando) return; // o de antes ainda está no cupom: ele mesmo continua
+  rodando = true;
 
   info('🔁 Iniciando watcher de impressão…', {
     metadata: { area: 'ticketWatcher' }
@@ -213,8 +216,7 @@ async function startWatcher() {
           const largura = Number(store.get('printer_paper_mm')) || null;
           const cupom = { idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg };
           if (guardaPapel.segurando() || !(await guardaPapel.temPapel(printerName))) {
-            guardaPapel.guardar({ ...cupom, vias: 0 });
-            via = { resultado: 'erro', etapa: 'papel', erro: 'impressora sem papel: sai sozinho quando trocar a bobina' };
+            via = { resultado: 'erro', etapa: 'papel', erro: guardaPapel.guardar({ ...cupom, vias: 0 }) };
             continue;
           }
           soltarVez = await sensorPapel.pegar();
@@ -240,9 +242,8 @@ async function startWatcher() {
             soltarVez();
             const inteiro = await guardaPapel.saiuInteiro(printerName);
             if (inteiro === false) {
-              guardaPapel.guardar({ ...cupom, vias: 1 });
-              via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: 'acabou o papel no meio do cupom: sai de novo com 2ª VIA' };
-            } else if (inteiro && via.resultado === 'impresso' && sensorPapel.situacao(printerName) === 'provado') via.confirmacao = 'sensor_papel';
+              via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: guardaPapel.guardar({ ...cupom, vias: 1 }) };
+            } else guardaPapel.provar(printerName, via, inteiro);
             info('Resultado da via na fila', { metadata: { idprint, documento, impressora: printerName, ...via } });
             if (via.resultado === 'erro') {
               ultimoErroImpressao = { em: new Date().toISOString(), erro: via.erro, ticket: ticketRef };
@@ -290,6 +291,7 @@ async function startWatcher() {
       await delay(3000);
     }
   }
+  rodando = false;
 }
 
 function stopWatcher() {
