@@ -98,6 +98,20 @@ const psVoltas = ({ envia, volta }, vezes, intervaloMs, pergunta) => `$q = [byte
   + `for ($v = 0; $v -lt ${vezes}; $v++) { if ($v) { Start-Sleep -Milliseconds ${intervaloMs} }; $r = @(); ${pergunta}; `
   + "$voltas += (($r | ForEach-Object { '{0:x2}' -f $_ }) -join '-') }; $voltas -join ';'";
 
+const PS_KERNEL = "Add-Type -Name K -Namespace JV -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] "
+  + 'public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t); '
+  + "[DllImport(\"kernel32.dll\")] public static extern bool EscapeCommFunction(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint f);'; ";
+
+// A conversa por um dispositivo já aberto em $h. $cheia = ela não aceitou nem a pergunta (parou com a memória cheia). A
+// leitura que não voltou ($l) fica valendo para a volta seguinte: a resposta atrasada é tão boa quanto a nova.
+const psDispositivo = (lingua, vezes, intervaloMs, bloco) => '$s = New-Object IO.FileStream($h, [IO.FileAccess]::ReadWrite, 1, $true); $l = $null; $cheia = $false; try { '
+  + psVoltas(lingua, vezes, intervaloMs, `try { if (-not $cheia) { $cheia = -not $s.WriteAsync($q, 0, $q.Length).Wait(${ESPERA_MS}) }; `
+    + `$fim = [DateTime]::UtcNow.AddMilliseconds(${ESPERA_MS}); while ($r.Count -lt $n -and -not $cheia) { `
+    + '$ms = [int]($fim - [DateTime]::UtcNow).TotalMilliseconds; if ($ms -le 0) { break }; '
+    + `if (-not $l) { $b = New-Object byte[] ${bloco}; $l = $s.ReadAsync($b, 0, ${bloco}) }; if (-not $l.Wait($ms)) { break }; `
+    + 'if ($l.Result) { $r += $b[0..($l.Result - 1)] } else { Start-Sleep -Milliseconds 30 }; $l = $null } } catch { $l = $null }')
+  + ' } finally { $h.Close() }';
+
 function scriptSerial(porta, lingua, vezes, intervaloMs) {
   // a mesma velocidade com que o Windows imprime nela ("115200,n,8,1"): em outra, a impressora leria a pergunta como
   // lixo e poderia imprimi-lo. Em USB que vira COM tanto faz.
@@ -107,31 +121,28 @@ function scriptSerial(porta, lingua, vezes, intervaloMs) {
     + "$(if ($c[2] -eq '7') { 7 } else { 8 }), $(if ($c[3] -eq '2') { 'Two' } else { 'One' }); "
     + `$s.ReadTimeout = ${ESPERA_MS}; $s.WriteTimeout = ${ESPERA_MS}; $s.DtrEnable = $true; $s.RtsEnable = $true; `
     // "acesso negado" = o Windows ainda está fechando a porta do cupom que acabou de sair
-    + 'for ($t = 0; ; $t++) { try { $s.Open(); break } catch [UnauthorizedAccessException] { if ($t -ge 6) { throw }; Start-Sleep -Milliseconds 300 } }; try { '
-    + psVoltas(lingua, vezes, intervaloMs, 'try { $s.DiscardInBuffer(); $s.Write($q, 0, $q.Length); while ($r.Count -lt $n) { $r += $s.ReadByte() } } catch { }')
-    + ' } finally { $s.Close() }';
+    + 'for ($t = 0; ; $t++) { try { $s.Open(); break } catch [UnauthorizedAccessException] { if ($t -ge 6) { throw }; Start-Sleep -Milliseconds 300 } '
+    + 'catch { $s = $null; break } }; '
+    + `if ($s) { try { ${psVoltas(lingua, vezes, intervaloMs, 'try { $s.DiscardInBuffer(); $s.Write($q, 0, $q.Length); while ($r.Count -lt $n) { $r += $s.ReadByte() } } catch { }')} } finally { $s.Close() } } `
+    // v5.1.1: a COM virtual da ELGIN i9 (Capucho, 23/12/2026) abre, mas o .NET a recusa (ArgumentException) porque o
+    // driver não responde às perguntas de porta serial. Abre direto. Um byte por leitura: em COM a leitura só volta cheia.
+    + `else { ${PS_KERNEL}for ($t = 0; $t -lt 3; $t++) { if ($t) { Start-Sleep -Milliseconds 300 }; `
+    + `$h = [JV.K]::CreateFile(${psTexto(`\\\\.\\${porta}`)}, 3221225472, 0, [IntPtr]::Zero, 3, 1073741824, [IntPtr]::Zero); if (-not $h.IsInvalid) { break } }; `
+    + "if ($h.IsInvalid) { throw 'porta COM nao abriu' }; [void][JV.K]::EscapeCommFunction($h, 5); [void][JV.K]::EscapeCommFunction($h, 3); " // DTR e RTS
+    + `${psDispositivo(lingua, vezes, intervaloMs, 1)} }`;
 }
 
 // O caminho do dispositivo (\\?\USB#VID…) de cada porta USBnnn está no registro. Impressora trocada de entrada deixa
 // o caminho antigo lá: usa o primeiro que abrir.
 function scriptUsb(porta, lingua, vezes, intervaloMs) {
-  return "Add-Type -Name K -Namespace JV -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] "
-    + "public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);'; "
+  return PS_KERNEL
     + "$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceClasses\\{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'; $h = $null; "
     + 'foreach ($k in @(Get-ChildItem -LiteralPath $base)) { '
     + "$d = Get-ItemProperty -LiteralPath ($k.PSPath + '\\#\\Device Parameters') -ErrorAction SilentlyContinue; "
     + `if ($d -and ('{0}{1:000}' -f $d.'Base Name', $d.'Port Number') -eq ${psTexto(porta)}) { `
     + "$t = [JV.K]::CreateFile('\\\\?\\' + $k.PSChildName.Substring(4), 3221225472, 3, [IntPtr]::Zero, 3, 1073741824, [IntPtr]::Zero); "
     + 'if (-not $t.IsInvalid) { $h = $t; break } } }; '
-    + "if (-not $h) { throw 'porta USB nao abriu' }; $s = New-Object IO.FileStream($h, [IO.FileAccess]::ReadWrite, 1, $true); $l = $null; $cheia = $false; try { "
-    // $cheia = ela não aceitou nem a pergunta (parou com a memória cheia). A leitura que não voltou ($l) fica valendo
-    // para a volta seguinte: a resposta atrasada é tão boa quanto a nova.
-    + psVoltas(lingua, vezes, intervaloMs, `try { if (-not $cheia) { $cheia = -not $s.WriteAsync($q, 0, $q.Length).Wait(${ESPERA_MS}) }; `
-      + `$fim = [DateTime]::UtcNow.AddMilliseconds(${ESPERA_MS}); while ($r.Count -lt $n -and -not $cheia) { `
-      + '$ms = [int]($fim - [DateTime]::UtcNow).TotalMilliseconds; if ($ms -le 0) { break }; '
-      + 'if (-not $l) { $b = New-Object byte[] 64; $l = $s.ReadAsync($b, 0, 64) }; if (-not $l.Wait($ms)) { break }; '
-      + 'if ($l.Result) { $r += $b[0..($l.Result - 1)] } else { Start-Sleep -Milliseconds 30 }; $l = $null } } catch { $l = $null }')
-    + ' } finally { $h.Close() }';
+    + `if (-not $h) { throw 'porta USB nao abriu' }; ${psDispositivo(lingua, vezes, intervaloMs, 64)}`;
 }
 
 /** Impressora de rede: a mesma conversa num socket, sem PowerShell. Rejeita se não conectar. */
@@ -209,6 +220,8 @@ const scriptPorta = (impressora) => `$n = ${psTexto(impressora)}; $p = Get-CimIn
   + '$mm = [int]($g.DefaultPageSettings.PaperSize.Width * 0.254) } catch { }; '
   + '@{ porta = $p.PortName; host = $t.PrinterHostAddress; numero = $t.PortNumber; largura = $mm } | ConvertTo-Json -Compress';
 
+const resumo = (e) => String(e?.message || e).split('\n').slice(-4).join(' ').trim().slice(-300);
+
 /**
  * Descobre o caminho e a língua (na abertura, na troca de impressora e no teste da tela). Nunca lança.
  * A pergunta vai crua para a impressora: numa de escritório poderia virar uma folha com lixo. Por isso, sozinho, só
@@ -223,7 +236,9 @@ async function descobrir(impressora, { forcar = false, runPs = runPowerShell, wi
   let erro = null; // o que o PowerShell disse, para o log
   try {
     if (!windows && runPs === runPowerShell) throw new Error('só no Windows');
-    const dados = JSON.parse(String(await runPs(scriptPorta(impressora), 15000)).replace(/^\uFEFF/, '').trim() || '{}');
+    // Computador frio leva mais de 15 s só para abrir o PowerShell (Tempero, 23/12/2026). Quem já respondeu um dia fica
+    // no limite curto: pode haver um cupom esperando esta resposta (insistir, no guardaPapel).
+    const dados = JSON.parse(String(await runPs(scriptPorta(impressora), antes?.lingua ? 15000 : 60000)).replace(/^\uFEFF/, '').trim() || '{}');
     canal = canalDe(dados);
     if (!canal) throw new Error('ligada de um jeito que não deixa perguntar (compartilhada ou programa da marca)');
     const deCupom = Number(store.get('printer_paper_mm')) > 0 || (dados.largura > 0 && dados.largura <= LARGURA_CUPOM_MM);
@@ -233,11 +248,15 @@ async function descobrir(impressora, { forcar = false, runPs = runPowerShell, wi
     for (const l of conhecida ? [antes.lingua] : linguasDe(impressora)) {
       try { papel = pior(await exclusivo(() => perguntar(canal, l, { runPs }))); } catch (e) {
         motivo = `não deu para falar com ela por ${canal.host || canal.porta} (desligada ou com o cabo solto?)`;
-        erro = String(e?.message || e).split('\n').slice(-4).join(' ').trim().slice(-300);
+        erro = resumo(e);
       }
       if (papel) { lingua = l; motivo = null; erro = null; break; }
     }
-  } catch (e) { motivo = e?.message || String(e); }
+  } catch (e) {
+    const doWindows = /^Command failed/.test(e?.message); // aqui a mensagem é o comando inteiro: serve ao log, não à tela
+    motivo = doWindows ? 'o Windows não respondeu; espere um minuto e tente de novo' : e?.message || String(e);
+    if (doWindows) erro = resumo(e);
+  }
   const mesma = antes?.lingua && (!canal || JSON.stringify(canal) === JSON.stringify(antes.canal));
   if (!lingua && mesma) { // desligada na abertura (ou PowerShell frio): não esquece o que já sabia dela
     info('Sensor de papel: não respondeu agora; vale o que já se sabia', { metadata: { impressora, motivo, erro } });

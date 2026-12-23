@@ -1,8 +1,8 @@
-# Sensor de papel: a impressora diz se o cupom saiu (5.1.0)
+# Sensor de papel: a impressora diz se o cupom saiu (5.1)
 
 > Por que existe, como decide e como testar numa loja. Nasceu do pedido #94897 da Capucho, pago e perdido na noite de
 > 21/12/2026. Decisões do João em 22 e 23/12/2026. Vai para todas as lojas **sem mudar nada nelas**: só segura pedido
-> onde a impressora passou no teste sem papel da aba Papel. Ainda não foi visto com uma impressora de verdade.
+> onde a impressora passou no teste sem papel da aba Papel. Nas lojas desde 23/12/2026; nenhuma fez o teste ainda.
 
 ## O problema
 
@@ -32,6 +32,18 @@ Impressão, no cartão do computador ("falta testar na aba Papel" ou "não avisa
 
 O teste existe porque uma impressora que vive dizendo "sem papel" pararia a loja. Para fazer o teste 2, ela precisa ter
 dito antes que **tem** papel (teste 1).
+
+## O primeiro dia nas lojas (23/12/2026)
+
+| Loja | Impressora | Respondeu? |
+|---|---|---|
+| O Rancho, Ditali, Vaqueiro | Bematech MP-4200 HS (COM3), POS-80C (USB002), TANCA TP-550 (USB001) | **Sim.** Falta só o teste da aba Papel |
+| Capucho | ELGIN i9 (COM3) | Não, por **defeito nosso**: ligada, 7 s depois de imprimir, a porta foi recusada pelo .NET (`ArgumentException` no `SerialPort.Open()`), porque o driver da COM virtual não responde às perguntas de porta serial. Na 5.1.1, recusou: abre direto (`CreateFile`), como já era nas `USBnnn` |
+| Tempero | Daruma DR800 (COM5) | Não: o computador frio levou mais de 15 s para abrir o PowerShell. Na 5.1.1, a impressora que nunca respondeu tem 60 s; a que já respondeu continua com 15 s, porque pode haver cupom esperando |
+| Luna | EPSON TM-T (rede) | Não: aceitou a conexão e ficou calada, com o Windows dizendo "Sem papel" e 3 trabalhos presos desde a véspera. Conferir de novo depois da bobina |
+
+O conserto da Capucho foi provado num Windows de verdade com uma porta que o .NET recusa com o mesmo erro (teste "serial
+que o .NET recusa"; no laboratório, `ensaio-windows/ensaio-com.js`). Na ELGIN dela ainda não.
 
 ## O que muda na loja que passou no teste
 
@@ -91,7 +103,8 @@ a porta, a língua e o que ela respondeu.
 ## Limites
 
 - Segura a fila inteira, não por impressora: toda loja usa uma só.
-- Computador desligado não avisa nada. O sistema mostra "desligado" em 3 minutos.
+- Computador desligado não avisa nada. O sistema mostra "desligado" em 3 minutos. Dormindo era igual; desde a 5.1.1 ele
+  não dorme sozinho com o programa aberto.
 - Loja sem o teste em porta serial continua no escuro, como na 5.0: o cupom que não saiu aparece como impresso. O teste 2
   da aba Papel resolve isso.
 - Trocou a impressora por outra na mesma porta e com o mesmo nome no Windows: refazer os testes 1 e 2.
