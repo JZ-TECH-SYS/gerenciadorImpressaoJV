@@ -46,6 +46,8 @@ test('acabou no meio: não é impresso, segura a fila, avisa e sai de novo com 2
   assert.deepEqual([guarda.estado().esperando, isPrinting()], [1, true], 'com cupom esperando, a atualização do app também espera');
   await enviarHeartbeat();
   assert.deepEqual([log.sinais.at(-1).sensor, log.sinais.at(-1).sem_papel, log.sinais.at(-1).esperando_papel], ['provado', 'sem', 1], 'a tela Pedidos fica sabendo');
+  dados.impressao_pausadaPeloUsuario = true; await enviarHeartbeat(); dados.impressao_pausadaPeloUsuario = false;
+  assert.deepEqual([log.sinais.at(-1).pausada, log.sinais.at(-1).sem_papel], [true, null], 'pausada pela loja: não é falta de papel que segura');
 
   papel.estado = 'ok';
   await espera(() => log.resultados.some((r) => r.idprint === 3), 20000);

@@ -211,9 +211,9 @@ async function startWatcher() {
           documento = reportar && process.platform === 'win32' ? `jv-${idprint}-${indice + 1}` : null;
           const msg = documento ? confirmacao.injetarTitulo(textoParaImprimir, documento) : textoParaImprimir;
           const largura = Number(store.get('printer_paper_mm')) || null;
-          const cupom = { idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg, largura };
+          const cupom = { idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg };
           if (guardaPapel.segurando() || !(await guardaPapel.temPapel(printerName))) {
-            guardaPapel.guardar({ ...cupom, cortado: false });
+            guardaPapel.guardar({ ...cupom, vias: 0 });
             via = { resultado: 'erro', etapa: 'papel', erro: 'impressora sem papel: sai sozinho quando trocar a bobina' };
             continue;
           }
@@ -240,7 +240,7 @@ async function startWatcher() {
             soltarVez();
             const inteiro = await guardaPapel.saiuInteiro(printerName);
             if (inteiro === false) {
-              guardaPapel.guardar({ ...cupom, cortado: true });
+              guardaPapel.guardar({ ...cupom, vias: 1 });
               via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: 'acabou o papel no meio do cupom: sai de novo com 2ª VIA' };
             } else if (inteiro && via.resultado === 'impresso' && sensorPapel.situacao(printerName) === 'provado') via.confirmacao = 'sensor_papel';
             info('Resultado da via na fila', { metadata: { idprint, documento, impressora: printerName, ...via } });

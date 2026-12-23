@@ -1,4 +1,4 @@
-// core/utils/powershell.js — uma chamada curta ao PowerShell (saiu do confirmacao.js na v5.1, sem mudança).
+// core/utils/powershell.js — uma chamada curta ao PowerShell (saiu do confirmacao.js na v5.1).
 const os = require('os');
 const { execFile } = require('child_process');
 
@@ -17,11 +17,14 @@ function runPowerShell(script, timeoutMs = 4000) {
       reject(new Error('PowerShell indisponível fora do Windows'));
       return;
     }
+    // Relógio próprio: com o driver travado o "matar" do execFile não termina, e quem espera a vez da impressora
+    // (imprimir e perguntar do papel dividem a mesma fila) pararia a loja calado.
+    const limite = setTimeout(() => reject(new Error('PowerShell preso: não terminou nem depois de mandar parar')), timeoutMs + 3000);
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', PS_PREFIXO + script],
       { timeout: timeoutMs, windowsHide: true },
-      (err, stdout) => (err ? reject(err) : resolve(String(stdout)))
+      (err, stdout) => { clearTimeout(limite); if (err) reject(err); else resolve(String(stdout)); }
     );
   });
 }

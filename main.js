@@ -107,9 +107,10 @@ let campainha = null;
 function silenciarPapel() { clearInterval(campainha); campainha = null; }
 
 function avisarFaltaDePapel(estado) {
-  toast(estado.papel === 'tampa'
-    ? 'A tampa da impressora esta aberta. Os pedidos esperam e saem sozinhos.'
-    : 'Acabou o papel da impressora. Troque a bobina: os pedidos esperam e saem sozinhos.');
+  let motivo = 'Acabou o papel da impressora. Troque a bobina:';
+  if (estado.papel === 'tampa') motivo = 'A tampa da impressora esta aberta:';
+  if (estado.muda) motivo = 'A impressora nao responde. Confira se esta ligada e com papel:';
+  toast(`${motivo} os pedidos esperam e saem sozinhos.`);
   // por cima de tudo, sem roubar o teclado de quem está no caixa
   createAppWindow('inicio', { semFoco: true }).setAlwaysOnTop(true);
   silenciarPapel();
@@ -122,10 +123,14 @@ function avisarFaltaDePapel(estado) {
 // a virada para "pouco papel", uma vez por bobina
 const avisarPoucoPapel = () => toast('O papel da impressora esta acabando. Deixe outra bobina por perto.');
 
-function papelVoltou() {
+function calarAvisoDePapel() {
   silenciarPapel();
   getAppWindow()?.setAlwaysOnTop(false);
-  toast('Papel de volta: a impressao continua.');
+}
+
+function papelVoltou(estado) {
+  calarAvisoDePapel();
+  toast(estado.ignorado ? 'Imprimindo sem conferir o papel.' : 'Papel de volta: a impressao continua.');
   enviarHeartbeat();
 }
 
@@ -150,6 +155,7 @@ function setImpressaoPausada(pausada) {
   if (pausada) {
     printing = false;
     stopPrintWatcher();
+    calarAvisoDePapel(); // pausada, a tela fala da pausa
     toast('Impressao automatica pausada.');
     info('Impressao pausada pelo usuario');
   } else {
@@ -371,6 +377,9 @@ if (!hasSingleInstanceLock) {
       });
     }, 60 * 1000);
 
+    // v5.1: descobre como a impressora responde e retoma o que ficou guardado por falta de papel (antes de buscar pedido novo).
+    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou, aoAcabar: avisarPoucoPapel }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
+
     // IMPRESSÃO: liga imediatamente se configurada.
     if (startPrintingIfConfigured('boot')) {
       toast('Servico de impressao iniciado');
@@ -378,8 +387,6 @@ if (!hasSingleInstanceLock) {
       info('Impressao pausada pelo usuario (persistido) — aguardando retomada manual');
     }
 
-    // v5.1: descobre como a impressora responde e retoma o que ficou guardado por falta de papel.
-    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou, aoAcabar: avisarPoucoPapel }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
     // v4.1: heartbeat da impressao para a API (a cada 60 s, mesmo pausada).
     try { startPrintHeartbeat(); } catch (e) { warn('Falha ao iniciar heartbeat da impressao', { metadata: { error: e?.message || e } }); }
     // v4.2: vias travadas na fila do Windows (inclusive as de antes de abrir) vigiadas ate sair.
@@ -456,11 +463,13 @@ if (!hasSingleInstanceLock) {
 
   ipcMain.handle('printers:setDefault', (_e, printerName) => {
     const nome = String(printerName || '').trim();
+    const antiga = String(store.get('printer') || '');
     store.set('printer', nome);
     info('Impressora padrao definida pelo usuario', { metadata: { printer: nome } });
     if (nome) {
+      guardaPapel.trocarImpressora(antiga, nome); // v5.1: o que esperava papel na antiga sai na nova
       startPrintingIfConfigured('printer_saved');
-      sensorPapel.descobrir(nome).catch(() => {}); // v5.1
+      sensorPapel.descobrir(nome).catch(() => {});
     }
     return { status: 'success', printer: nome };
   });
@@ -550,7 +559,7 @@ if (!hasSingleInstanceLock) {
       if (pr?.ultimaImpressaoEm) add('Ultima impressao', `${pr.ultimaImpressaoEm} (ticket ${pr.ultimoTicketRef ?? '?'})`);
       if (pr?.ultimoErroImpressao) add('Ultimo erro de impressao', `${pr.ultimoErroImpressao.erro} (${pr.ultimoErroImpressao.em})`);
       const pa = guardaPapel.estado();
-      add('Sensor de papel', pa.lingua ? `${pa.sensor} / ${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel ? 'em uso' : 'fora de uso'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
+      add('Sensor de papel', pa.lingua ? `${pa.sensor} / ${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel && !pa.ignorado ? 'em uso' : 'fora de uso'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
       if (pa.esperando) add('Cupons esperando papel', String(pa.esperando));
       const up = getUpdaterStatus();
       add('Update do app', `${up?.phase || 'idle'}${up?.percent ? ` ${up.percent}%` : ''}${up?.detail ? ` ${up.detail}` : ''}`);

@@ -78,11 +78,28 @@ function avaliar() {
       acao: { label: 'Escolher impressora', fn: () => irParaAba('impressao') }
     };
   }
+  if (imp.configurada && imp.pausadoPeloUsuario) {
+    return {
+      nivel: 'atencao',
+      titulo: 'Impressão pausada por você',
+      explicacao: 'Os pedidos estão ficando aguardando no sistema e nada será impresso até retomar.',
+      acao: { label: 'Retomar impressão', fn: alternarImpressao }
+    };
+  }
   const papel = o.papel || {};
   if (papel.segurando) {
     const n = papel.esperando;
     const guardados = n === 1 ? '1 cupom sai sozinho' : `${n} cupons saem sozinhos`;
     const calar = { label: 'Parar o som', fn: () => window.api.silenciarPapel() };
+    if (papel.muda) {
+      return {
+        nivel: 'problema',
+        titulo: 'A impressora não está respondendo',
+        explicacao: `Confira se ela está ligada, com a bobina no lugar e a tampa fechada. Assim que ela responder, ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
+        acao: calar,
+        acao2: { label: 'Está tudo certo com ela, imprimir', fn: imprimirAssimMesmo }
+      };
+    }
     return {
       nivel: 'problema',
       titulo: `${papel.simulando ? 'Simulação: ' : ''}${papel.papel === 'tampa' ? 'A tampa da impressora está aberta' : 'Acabou o papel da impressora'}`,
@@ -90,14 +107,6 @@ function avaliar() {
       acao: papel.simulando ? { label: 'Pronto, troquei o papel', fn: () => rodarTeste('papel_trocado') } : calar,
       // discreto de propósito: quem clica sem ter papel perde cupom
       acao2: papel.simulando ? calar : { label: 'Tem papel, imprimir assim mesmo', fn: imprimirAssimMesmo }
-    };
-  }
-  if (imp.configurada && imp.pausadoPeloUsuario) {
-    return {
-      nivel: 'atencao',
-      titulo: 'Impressão pausada por você',
-      explicacao: 'Os pedidos estão ficando aguardando no sistema e nada será impresso até retomar.',
-      acao: { label: 'Retomar impressão', fn: alternarImpressao }
     };
   }
   if (imp.ultimoErroImpressao && (Date.now() - new Date(imp.ultimoErroImpressao.em).getTime()) < 10 * 60 * 1000) {
@@ -288,7 +297,7 @@ function renderPapel(p) {
         desligado: 'O sistema não está usando essa resposta.'
       }[p.sensor] || '');
   }
-  if (p.ignorado) como = 'Você mandou imprimir assim mesmo: por 12 horas o sistema não pergunta sobre o papel. O teste 1 volta ao normal.';
+  if (p.ignorado) como = 'Por 12 horas o sistema imprime sem perguntar do papel: alguém mandou imprimir assim mesmo, ou ela acusou falta em três cupons seguidos. O teste 1 volta ao normal.';
   $('papel-como').textContent = como;
   $('btn-papel-trocado').classList.toggle('d-none', !p.simulando);
   $('papel-usar').classList.toggle('d-none', !p.lingua);

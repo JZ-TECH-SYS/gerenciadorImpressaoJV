@@ -257,6 +257,8 @@ async function enviarHeartbeat() {
     if (!tokenDoComputador.credencial()) return;
     let impressoras = [];
     const papel = require('./guardaPapel').estado(); // aqui dentro: os dois módulos se usam
+    const pausada = store.get('impressao_pausadaPeloUsuario') === true;
+    const parou = papel.segurando && !pausada; // a fila está parada por falta de papel
     try {
       // 20 s: o 1º heartbeat sai na abertura, com o PowerShell frio (em 4 s o painel ficava
       // "sem impressoras"); não segura nada, a impressão não espera por ele.
@@ -267,12 +269,12 @@ async function enviarHeartbeat() {
       so: process.platform,
       impressora_padrao: store.get('printer') || null,
       papel_mm: Number(store.get('printer_paper_mm')) || null,
-      pausada: store.get('impressao_pausadaPeloUsuario') === true,
+      pausada,
       impressoras,
       ultimos_erros: ultimosErros,
       vias_travadas: viasTravadas(),
-      sensor: papel.sensor,
-      sem_papel: papel.segurando ? papel.papel : null, // 'sem' | 'tampa': a fila está parada por isso
+      sensor: papel.ignorado ? 'desligado' : papel.sensor,
+      sem_papel: parou ? (papel.muda && 'muda') || papel.papel : null, // 'sem' | 'tampa' | 'muda' (não responde)
       esperando_papel: papel.esperando,
     }, 5000);
     if (res && !res.ok) throw new Error(`HTTP ${res.status}`);
@@ -366,6 +368,7 @@ function decidirTardios(lista, leituras, agora) {
         status: removida ? 'erro' : 'impresso',
         impressora: (removida || vias[0]).impressora || null,
         ...(vias[0].prova && { prova: vias[0].prova }),
+        ...(removida?.erro && { erro: removida.erro }),
         saiu_em: Math.max(...vias.map((v) => v.saiu_em)),
       });
     }
@@ -434,7 +437,7 @@ async function enviarTardio(e) {
       atraso_ms: Math.max(0, Date.now() - e.saiu_em), // a API grava a hora em que a via saiu
       ...(e.status === 'impresso'
         ? { confirmacao: e.prova || 'fila_windows' }
-        : { etapa: 'removido', erro: 'tirada da fila do Windows sem imprimir' }),
+        : { etapa: 'removido', erro: e.erro || 'tirada da fila do Windows sem imprimir' }),
     }, 5000);
     if (!res || res.status >= 500) return false;
     info(res.ok ? 'Via travada saiu da fila do Windows: API avisada' : 'API recusou o aviso da via travada', {
@@ -511,12 +514,15 @@ function vigiarTardio(idprint, detalhe) {
 }
 
 /**
- * v5.1: o cupom guardado por falta de papel saiu inteiro. Entra na vigia já resolvido: a API troca o erro por
- * impresso, e o aviso se repete até ela responder.
+ * v5.1: terminou a comanda que esperou papel (`detalhe` = o destino de cada via). A que ficou presa na fila do Windows
+ * segue a vigia de sempre; o resto vai pela mesma lista do tardio, que é gravada e repete até a API responder.
  */
-function avisarSaiu(idprint, impressora, prova) {
-  store.set(CHAVE_TARDIOS, [...listaTardios().filter((t) => t.idprint !== idprint),
-    { idprint, desde: Date.now(), vias: [{ impressora, documento: null, ultimo: null, saiu_em: Date.now(), removida: false, prova }] }].slice(-200));
+function avisarGuardado(idprint, detalhe) {
+  const falhas = detalhe.filter((d) => d.resultado === 'erro');
+  if (falhas.length && falhas.every((d) => d.etapa === 'spooler' && d.visto_na_fila)) { vigiarTardio(idprint, detalhe); return; }
+  const r = agregarResultados(detalhe);
+  const via = { impressora: r.impressora, documento: null, ultimo: null, saiu_em: Date.now(), removida: falhas.length > 0, prova: r.confirmacao, erro: r.erro };
+  store.set(CHAVE_TARDIOS, [...listaTardios().filter((t) => t.idprint !== idprint), { idprint, desde: Date.now(), vias: [via] }].slice(-200));
   agendarTardios();
 }
 
@@ -672,7 +678,7 @@ module.exports = {
   intervaloTardios,
   viasTravadas,
   vigiarTardio,
-  avisarSaiu,
+  avisarGuardado,
   adotarTravadas,
   passoTardios,
   startVigiaTardia,

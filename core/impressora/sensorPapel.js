@@ -31,8 +31,9 @@ const LINGUAS = {
     le([papel, parada]) {
       const vale = (b) => (b & 0x93) === 0x12; // bits fixos do comando
       if (!vale(papel)) return null;
-      if (papel & 0x60 || (vale(parada) && bit(parada, 5))) return 'sem';
-      if (vale(parada) && bit(parada, 2)) return 'tampa';
+      const p = vale(parada) ? parada : 0;
+      if ((papel & 0x60) === 0x60 || bit(p, 5)) return 'sem';
+      if ((p & 0x0c) === 0x04) return 'tampa'; // 0x0c aqui é "pouco papel" de uma resposta que chegou trocada
       return papel & 0x0c ? 'pouco' : 'ok';
     },
   },
@@ -54,7 +55,7 @@ const LINGUAS = {
     le([a, b]) {
       if (a === undefined) return null;
       if (bit(a, 5) || bit(b, 1)) return 'sem';
-      if (bit(a, 7)) return 'tampa';
+      if (bit(a, 7) || (b !== undefined && !bit(b, 4))) return 'tampa';
       return bit(b, 0) ? 'pouco' : 'ok';
     },
   },
@@ -63,7 +64,7 @@ const LINGUAS = {
     envia: [0x05],
     volta: 1,
     le([a]) {
-      if (a === undefined) return null;
+      if (a === undefined || a === 0x11 || a === 0x13) return null; // XON/XOFF: é a serial controlando o fluxo
       if (bit(a, 1)) return 'sem';
       if (!bit(a, 3)) return 'tampa';
       return bit(a, 4) ? 'pouco' : 'ok';
@@ -289,16 +290,22 @@ async function provarSemPapel(impressora, { runPs } = {}) {
 
 /**
  * Tem papel? `vezes` > 1 = continua perguntando enquanto ela termina de imprimir o que está na memória: vale a pior
- * resposta. null = não respondeu (desligada, porta ocupada, não sabe): quem chama segue como se não houvesse sensor.
+ * resposta. `confirma` = a falta dita uma vez só pode ser ruído: pergunta de novo antes de acreditar.
+ * null = não respondeu (desligada, porta ocupada, não sabe).
  */
-async function ler(impressora, { vezes = 1, runPs } = {}) {
+async function ler(impressora, { vezes = 1, confirma = false, runPs } = {}) {
   const s = saber(impressora);
   if (!s?.lingua || !s.canal) return null;
+  const olhar = (n) => exclusivo(() => perguntar(s.canal, s.lingua, { vezes: n, runPs }));
   let leituras;
   try {
     // a que fica calada sem papel também cala enquanto imprime: insiste antes de concluir
-    leituras = await exclusivo(() => perguntar(s.canal, s.lingua, { vezes: s.calada ? Math.max(vezes, 4) : vezes, runPs }));
+    leituras = await olhar(s.calada ? Math.max(vezes, 4) : vezes);
   } catch (_e) { return null; }
+  if (confirma && leituras.filter((p) => !temPapel(p)).length === 1) {
+    const denovo = await olhar(1).catch(() => []);
+    if (denovo.some(temPapel)) leituras = denovo;
+  }
   const papel = pior(leituras);
   aprender(impressora, papel);
   return papel || (s.calada ? 'sem' : null);

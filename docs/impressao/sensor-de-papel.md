@@ -20,7 +20,7 @@ Na Capucho a bobina acabou no meio de um cupom. Ele e os seguintes foram dados c
 
 1. Antes de cada cupom, perguntar à impressora. Sem papel: não imprime, e a fila espera no sistema.
 2. Depois do cupom, perguntar de novo (4 vezes, uns 3 s, porque ela ainda imprime o que está na memória). Se acabou no
-   meio, **não conta como impresso**.
+   meio, **não conta como impresso**. Falta dita uma vez só pode ser ruído da porta: pergunta outra vez antes de acreditar.
 3. Avisar alto: bipe a cada 4 s (por até 30 min), janela por cima sem roubar o teclado, faixa vermelha na tela Pedidos do ClickExpress.
 4. Papel de volta: o cupom cortado sai de novo, inteiro, com **2ª VIA** no topo; depois saem os que esperavam.
 
@@ -42,8 +42,19 @@ Uma impressora que vive dizendo "sem papel" pararia a loja. Por isso ela só seg
 | `desligado` | a loja desligou na aba Papel, ou ela não percebe a falta |
 | `nao_responde` | não dá para saber. Tudo funciona como na 5.0, e a tela diz isso com todas as letras |
 
-Saídas para não prender a loja: "Tem papel, imprimir assim mesmo" ignora o sensor por 12 h; se ela para de responder
-por 3 min com a fila presa, a fila anda; cupom guardado vale por 12 h.
+## Quando algo dá errado com a fila segurada
+
+| O que acontece | O que o gerenciador faz |
+|---|---|
+| Ela para de responder (tampa aberta, desligada, foram comprar bobina) | **Continua segurando** e a tela muda para "A impressora não está respondendo". Mandar cupom para quem não responde é perder o cupom |
+| O sensor mente: diz que falta papel com a bobina no lugar | "Tem papel, imprimir assim mesmo" ignora o sensor por 12 h. O teste 1 da aba Papel volta ao normal |
+| Ela acusa falta em 3 cupons dentro de 10 min | Bobina nenhuma acaba 3 vezes em 10 min: ignora o sensor por 12 h sozinho, para não reimprimir sem fim. O cupom que estava nisso vira erro com "confira se este cupom saiu" |
+| O cupom guardado não imprime nem com papel (3 tentativas), ou a impressora trava | Sai da lista e a API recebe o motivo ("Não saiu no papel"). Quem decide reenviar é a loja; travamento a própria API reenvia uma vez |
+| A loja troca a impressora padrão | O que esperava pela antiga sai na nova |
+| A loja pausa a impressão | Nada sai, o som para e a tela fala da pausa. Ao retomar ainda sem papel, avisa de novo |
+| O aplicativo fecha no meio | O que esperava está gravado e sai na próxima abertura, antes dos pedidos novos. Vale por 12 h |
+
+## Perguntar sem estragar cupom
 
 A pergunta vai crua para a impressora, e numa de escritório poderia virar uma folha com lixo. Sozinho, o gerenciador só
 pergunta para impressora de cupom (papel configurado na aba Impressão ou papel padrão do driver até 120 mm). Na serial
@@ -74,6 +85,10 @@ a porta, a língua e o que ela respondeu.
 
 - Segura a fila inteira, não por impressora: toda loja usa uma só.
 - Computador desligado não avisa nada. O sistema mostra "desligado" em 3 minutos.
+- Impressora desligada **antes** do cupom, sem a fila estar segurada: imprime como na 5.0, e quem acusa é a fila do
+  Windows. Em porta serial de verdade (RS-232) o Windows não percebe nem isso.
+- Com `USBnnn`, o resto do cupom cortado fica preso na fila do Windows e sai quando o papel volta, junto com a 2ª VIA.
+- Outro programa que imprima na mesma impressora no mesmo instante não sabe da nossa pergunta. Não vimos acontecer.
 - Os códigos das marcas vêm do Projeto ACBr (LGPL 2.1). O da Elgin e o da Daruma nunca foram vistos por nós numa
   impressora de verdade.
 

@@ -17,14 +17,16 @@ test('ESC/POS: papel, pouco papel, sem papel, tampa e lixo', () => {
   assert.equal(le([0x12, 0x32]), 'sem'); // parou por falta de papel (DLE EOT 2)
   assert.equal(le([0x12, 0x16]), 'tampa');
   assert.equal(le([0x72]), 'sem'); // só respondeu a primeira
+  assert.equal(le([0x52, 0x12]), 'ok'); // falta são os dois bits juntos (ACBr)
+  assert.equal(le([0x12, 0x1e]), 'ok'); // "pouco papel" que chegou trocado não é tampa
   for (const lixo of [[], [0x00], [0xff], [0x20], [0x39, 0x36]]) assert.equal(le(lixo), null);
 });
 
 test('línguas das marcas (ACBr): Bematech, Daruma e Elgin', () => {
   const { bematech, daruma, elgin } = sensor.LINGUAS;
   assert.deepEqual([[0, 0x90], [0, 0x92], [0, 0x94], [0, 0xb0], [0, 0x10], [0x10], []].map((r) => bematech.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null, null]);
-  assert.deepEqual([[0x10, 0x10], [0x10, 0x11], [0x30, 0x10], [0x10, 0x12], [0x90], []].map((r) => daruma.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null]);
-  assert.deepEqual([[0x09], [0x19], [0x0b], [0x01], []].map((r) => elgin.le(r)), ['ok', 'pouco', 'sem', 'tampa', null]);
+  assert.deepEqual([[0x10, 0x10], [0x10, 0x11], [0x30, 0x10], [0x10, 0x12], [0x90], [0x10, 0x00], []].map((r) => daruma.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', 'tampa', null]);
+  assert.deepEqual([[0x09], [0x19], [0x0b], [0x01], [0x11], [0x13], []].map((r) => elgin.le(r)), ['ok', 'pouco', 'sem', 'tampa', null, null, null], 'XON/XOFF da serial não é resposta');
 });
 
 let powershell = 'só com Windows por perto (ou WSL)';
@@ -139,6 +141,29 @@ test('teste sem papel: a que diz que tem papel perde a confiança, e a loja pode
   sensor.usar(IMP, true); assert.equal(sensor.confiavel(IMP), true);
   sensor.usar(IMP, false); assert.equal(sensor.confiavel(IMP), false);
   dados.sensor_papel = {}; assert.equal(await sensor.provarSemPapel(IMP), null, 'sem o teste 1 não há o que provar');
+});
+
+test('falta dita uma vez só pode ser ruído: pergunta de novo antes de acreditar', async () => {
+  for (const [roteiro, vezes, depois, esperado] of [
+    [['tampa'], 1, 'ok', 'ok'], [['ok', 'sem', 'ok', 'ok'], 4, 'ok', 'ok'], // ruído
+    [['ok', 'ok', 'ok', 'sem'], 4, 'sem', 'sem'], [['ok', 'tampa', 'tampa', 'ok'], 4, 'ok', 'tampa'], [['sem', 'cala'], 1, 'ok', 'sem'], // falta de verdade
+  ]) {
+    zerar(); Object.assign(papel, { roteiro: [...roteiro], estado: depois });
+    assert.equal(await sensor.ler(IMP, { vezes, confirma: true }), esperado, `${roteiro} depois ${depois}`);
+  }
+  zerar(); papel.roteiro = ['tampa']; assert.equal(await sensor.ler(IMP), 'tampa', 'enquanto segura a fila não precisa: a próxima volta pergunta');
+});
+
+test('PowerShell que não morre (driver travado): quem espera a vez da impressora é solto', async (t) => {
+  const cp = require('child_process');
+  const { execFile } = cp; cp.execFile = () => {}; // nunca chama de volta
+  const arq = require.resolve('../core/utils/powershell'); const guardado = require.cache[arq]; delete require.cache[arq];
+  const { runPowerShell } = require('../core/utils/powershell');
+  cp.execFile = execFile; require.cache[arq] = guardado;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const preso = runPowerShell('x', 4000);
+  t.mock.timers.tick(7000);
+  await assert.rejects(preso, /PowerShell preso/);
 });
 
 test('uma conversa por vez: a leitura espera a impressão soltar', async () => {

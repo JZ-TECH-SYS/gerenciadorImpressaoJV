@@ -5,9 +5,12 @@ const m = require('./apoio/impressora-de-mentira');
 const sensor = require('../core/impressora/sensorPapel');
 const guarda = require('../core/impressora/guardaPapel');
 const teste = require('../core/impressora/testePapel');
+const { decidirTardios } = require('../core/impressora/confirmacao');
 
 const { IMP, dados, impressos, hooks, papel, zerar, dorme, espera } = m;
+global.fetch = async () => { throw new Error('sem rede no teste'); };
 test.before(m.abrir);
+test.beforeEach(() => { zerar(); guarda.voltarAPerguntar(); });
 test.after(() => { guarda.parar(); m.servidor.close(); setTimeout(() => process.exit(), 200).unref(); });
 
 const saiu = () => impressos.map((o) => `${/Pedido \d+/.exec(o.msg)[0]}${o.msg.includes('2ª VIA') ? ' 2ª VIA' : ''}`);
@@ -22,15 +25,22 @@ test('"2ª VIA" entra no topo e o resto do cupom fica idêntico', () => {
   }
 });
 
-const cupom = (mais) => ({ idprint: null, documento: null, impressora: IMP, html: '<div>Pedido 9</div>', largura: null, cortado: false, ...mais });
+const cupom = (mais) => ({ idprint: null, documento: null, impressora: IMP, html: '<div>Pedido 9</div>', vias: 0, ...mais });
+const paraApi = () => decidirTardios(dados.impressao_tardios, new Map(), Date.now()).envios; // o que a API vai ouvir destes cupons
 
 test('não respondeu na abertura: pergunta de novo depois do 1º cupom, e não insiste a cada cupom', async () => {
   zerar(); dados.sensor_papel = {};
   assert.equal(await guarda.saiuInteiro(IMP), null);
-  await espera(() => dados.sensor_papel[IMP]);
+  await espera(() => dados.sensor_papel[IMP], 20000); // sobe o PowerShell de verdade, onde houver
   const primeira = dados.sensor_papel[IMP].em; await dorme(30);
   await guarda.saiuInteiro(IMP); await dorme(60);
   assert.equal(dados.sensor_papel[IMP].em, primeira);
+});
+
+test('sensor de "pouco papel" que pisca com a bobina balançando: avisa uma vez', async () => {
+  let vezes = 0; guarda.iniciar({ aoAcabar: () => { vezes += 1; } });
+  for (const e of ['pouco', 'ok', 'pouco', 'ok', 'pouco']) { papel.estado = e; await guarda.ler(IMP); }
+  assert.equal(vezes, 1);
 });
 
 test('sensor travado em "sem papel": a loja manda imprimir assim mesmo', async () => {
@@ -40,24 +50,27 @@ test('sensor travado em "sem papel": a loja manda imprimir assim mesmo', async (
   guarda.imprimirAssimMesmo(); await guarda.passo();
   assert.deepEqual([impressos.length, guarda.segurando(), guarda.estado().ignorado], [1, false, true]);
   assert.equal(await guarda.temPapel(IMP), true, 'por 12 h não segura mais');
-  assert.equal(await guarda.saiuInteiro(IMP), null);
-  papel.estado = 'ok'; assert.equal(await guarda.saiuInteiro(IMP), true, 'disse que tem papel: não estava travado, volta a valer');
-  assert.equal(guarda.estado().ignorado, false);
+  papel.estado = 'ok'; assert.equal(await guarda.saiuInteiro(IMP), null, 'nem que ele diga que tem papel uma vez: quem mente às vezes seguraria de novo');
+  assert.equal(guarda.estado().ignorado, true);
+  await teste.testar('com_papel'); assert.equal(guarda.estado().ignorado, false, 'o teste 1 volta a perguntar');
 });
 
-test('impressão pausada pela loja: o guardado também espera', async () => {
-  zerar(); dados.impressao_pausadaPeloUsuario = true;
-  guarda.guardar(cupom());
+test('impressão pausada pela loja: o guardado também espera, até no meio da soltura', async () => {
+  dados.impressao_pausadaPeloUsuario = true;
+  guarda.guardar(cupom()); guarda.guardar(cupom({ html: '<div>Pedido 10</div>' }));
   await guarda.passo(); assert.equal(impressos.length, 0);
-  dados.impressao_pausadaPeloUsuario = false; await guarda.passo(); assert.equal(impressos.length, 1);
+  dados.impressao_pausadaPeloUsuario = false; hooks.durante = async () => { dados.impressao_pausadaPeloUsuario = true; };
+  await guarda.passo(); assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9'], true]);
+  dados.impressao_pausadaPeloUsuario = false; await guarda.passo(); assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9', 'Pedido 10'], false]);
 });
 
 test('travou ao reimprimir (pode ter saído): não repete; falhou antes de imprimir: tenta 3 vezes', async () => {
   for (const [travou, vezes] of [[true, 1], [false, 3]]) {
     zerar(); hooks.durante = async () => { throw Object.assign(new Error('falhou'), { travou }); };
-    guarda.guardar(cupom({ cortado: true }));
+    guarda.guardar(cupom({ idprint: 9, vias: 1 }));
     for (let i = 0; i < 5; i += 1) await guarda.passo();
     assert.deepEqual([impressos.length, guarda.estado().esperando, guarda.segurando()], [vezes, 0, false], `travou=${travou}`);
+    assert.deepEqual(paraApi().map((e) => [e.idprint, e.status, e.erro]), [[9, 'erro', 'falhou']], 'a loja fica sabendo por que não saiu');
   }
 });
 

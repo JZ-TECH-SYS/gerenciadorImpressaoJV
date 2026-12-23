@@ -24,7 +24,7 @@ async function imprimirTeste(impressora, linhas, titulo) {
     await imprimirHTML({ msg: html, printerName: impressora, paperWidthMm: largura });
     await confirmacao.rastrearJob({ impressora, documento });
   } finally { soltar(); }
-  return { idprint: null, documento, impressora, html, largura };
+  return { idprint: null, documento, impressora, html };
 }
 
 const CENARIOS = {
@@ -44,10 +44,11 @@ const CENARIOS = {
     return { ok, texto: ok ? `Ela percebeu: ${DIZ[papel]}.` : 'Sem a bobina, ela ainda diz que tem papel. O sistema não vai confiar nessa resposta.' };
   },
   async acabar_no_meio(impressora) {
+    guarda.voltarAPerguntar(); // quem repete o teste não pode parecer um sensor doido
     const cupom = await imprimirTeste(impressora, 70, 'Abra a tampa enquanto imprime');
     const inteiro = await guarda.saiuInteiro(impressora);
     if (inteiro === false) {
-      guarda.guardar({ ...cupom, cortado: true });
+      guarda.guardar({ ...cupom, vias: 1 });
       return { ok: true, texto: 'Percebeu que o cupom saiu cortado. Feche a tampa com a bobina no lugar: ele sai de novo, inteiro, com 2ª VIA.' };
     }
     return { ok: false, texto: inteiro ? 'Para ela, o cupom saiu inteiro. Se você abriu a tampa, tente de novo abrindo mais cedo.' : 'Ela não respondeu depois do cupom. Faça antes os testes 1 e 2.' };
@@ -55,7 +56,7 @@ const CENARIOS = {
   async simular(impressora) {
     const cupom = await imprimirTeste(impressora, 6, 'Simulação: vamos fingir que o papel acabou aqui');
     guarda.simular('sem');
-    guarda.guardar({ ...cupom, cortado: true });
+    guarda.guardar({ ...cupom, vias: 1 });
     return { ok: true, texto: 'Fingindo que o papel acabou: os pedidos novos estão esperando. Clique em "Pronto, troquei o papel" (ou espere 3 minutos).' };
   },
   async papel_trocado() {
