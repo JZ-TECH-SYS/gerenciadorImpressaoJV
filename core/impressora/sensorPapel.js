@@ -18,14 +18,11 @@ const bit = (b, n) => Boolean(b & (1 << n));
 
 /**
  * O que perguntar e o que a resposta quer dizer: 'ok' | 'pouco' | 'sem' | 'tampa' | null (não é resposta dela).
- * `certa`: a resposta tem assinatura própria (não dá para confundir com lixo); as outras só valem depois do teste
- * sem papel da tela Papel.
  */
 const LINGUAS = {
   // Epson e compatíveis (Elgin, Tanca, HPRT, POS-58/80…): DLE EOT 4 = papel, DLE EOT 2 = por que parou
   escpos: {
     nome: 'ESC/POS',
-    certa: true,
     envia: [0x10, 0x04, 0x04, 0x10, 0x04, 0x02],
     volta: 2,
     le([papel, parada]) {
@@ -200,13 +197,10 @@ const guardar = (impressora, dado) => store.set(CHAVE, { ...sabidas(), [impresso
 
 const temPapel = (papel) => papel === 'ok' || papel === 'pouco';
 
-/** Já a vimos dizer que tem papel? E que falta? Só decide quem já disse que tem (a que vive dizendo "sem papel" não trava a loja). */
+/** Já a vimos dizer que tem papel? (a que vive dizendo "sem papel" nunca decide nada) */
 function aprender(impressora, papel) {
   const s = saber(impressora);
-  if (!s?.lingua || !papel) return;
-  const viuPapel = Boolean(s.viuPapel || temPapel(papel));
-  const viuFalta = Boolean(s.viuFalta || (LINGUAS[s.lingua].certa && !temPapel(papel)));
-  if (viuPapel !== Boolean(s.viuPapel) || viuFalta !== Boolean(s.viuFalta)) guardar(impressora, { ...s, viuPapel, viuFalta });
+  if (s?.lingua && !s.viuPapel && temPapel(papel)) guardar(impressora, { ...s, viuPapel: true });
 }
 
 const scriptPorta = (impressora) => `$n = ${psTexto(impressora)}; $p = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $n } | Select-Object -First 1; `
@@ -255,19 +249,17 @@ async function descobrir(impressora, { forcar = false, runPs = runPowerShell, wi
   return { papel, canal, lingua, motivo };
 }
 
-/** Decide (segurar, reimprimir)? Só quem já disse que tem papel e tem assinatura própria ou passou no teste sem papel. */
-function confiavel(impressora) {
-  const s = saber(impressora);
-  return Boolean(s?.lingua && s.viuPapel && !s.desligado && (LINGUAS[s.lingua].certa || s.viuFalta));
-}
-
-/** 'provado' (já acusou falta de papel) | 'responde' | 'desligado' | 'nao_responde' — para as telas. */
+/**
+ * 'provado' (passou no teste sem papel da tela Papel) | 'responde' (falta o teste) | 'desligado' | 'nao_responde'.
+ * Só a provada decide alguma coisa: nas outras a loja imprime como na 5.0 (João, 23/12/2026).
+ */
 function situacao(impressora) {
   const s = saber(impressora);
   if (!s?.lingua) return 'nao_responde';
   if (s.desligado) return 'desligado';
   return s.viuPapel && s.viuFalta ? 'provado' : 'responde';
 }
+const confiavel = (impressora) => situacao(impressora) === 'provado';
 
 /** A loja liga e desliga o sensor na tela Papel. */
 function usar(impressora, sim) {

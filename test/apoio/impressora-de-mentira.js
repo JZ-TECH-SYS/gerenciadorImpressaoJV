@@ -22,11 +22,12 @@ const impressos = [];
 const hooks = { durante: null }; // o que acontece enquanto o cupom imprime
 stub('../../core/impressora/imprimirHtml', async (o) => { impressos.push(o); await hooks.durante?.(o); return { success: true, jobId: 'x', source: 'teste' }; });
 
-const papel = { estado: 'ok', muda: false, atraso: 0, roteiro: [] }; // roteiro: a resposta de cada pergunta, na ordem ('cala' = nenhuma); acabou, vale o estado
+const papel = { estado: 'ok', muda: false, atraso: 0, perguntas: 0, roteiro: [] }; // roteiro: a resposta de cada pergunta, na ordem ('cala' = nenhuma); acabou, vale o estado
 const RESPOSTA = { ok: [0x12, 0x12], pouco: [0x1e, 0x12], sem: [0x72, 0x32], tampa: [0x12, 0x16] };
 const servidor = net.createServer((s) => {
   s.on('error', () => {});
   s.on('data', (d) => {
+    papel.perguntas += 1;
     const estado = papel.roteiro.shift() || papel.estado;
     if (papel.muda || estado === 'cala') return;
     const volta = [];
@@ -38,7 +39,7 @@ const canal = { tipo: 'rede', host: '127.0.0.1', porta: 0 };
 const abrir = () => new Promise((r) => { servidor.listen(0, '127.0.0.1', () => { canal.porta = servidor.address().port; r(); }); });
 const conhecida = (mais = {}) => { dados.sensor_papel = { [IMP]: { canal, lingua: 'escpos', viuPapel: true, viuFalta: true, em: new Date().toISOString(), ...mais } }; };
 const zerar = () => {
-  Object.assign(papel, { estado: 'ok', muda: false, atraso: 0, roteiro: [] }); impressos.length = 0; hooks.durante = null;
+  Object.assign(papel, { estado: 'ok', muda: false, atraso: 0, perguntas: 0, roteiro: [] }); impressos.length = 0; hooks.durante = null;
   conhecida(); Object.assign(dados, { printer: IMP, cupons_sem_papel: [], impressao_tardios: [], impressao_pausadaPeloUsuario: false });
 };
 const dorme = (ms) => new Promise((r) => { setTimeout(r, ms); });

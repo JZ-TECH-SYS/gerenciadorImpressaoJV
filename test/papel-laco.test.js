@@ -70,16 +70,29 @@ test('acabou no meio: não é impresso, segura a fila, avisa e sai de novo com 2
   await espera(() => !guarda.segurando(), 15000);
   assert.deepEqual([saiu(), avisos], [['Pedido 10'], ['faltou sem', 'voltou', 'faltou sem', 'acabando', 'voltou']]);
 
-  // ainda não provou que percebe a falta: imprime igual, mas a API não ouve que a impressora confirmou
-  conhecida({ viuFalta: false }); papel.estado = 'ok';
-  const log3 = api([pedido(11)]);
-  await espera(() => log3.normais().length === 1);
-  assert.deepEqual([log3.normais()[0].status, log3.normais()[0].confirmacao], ['impresso', 'indisponivel']);
+  // loja que ainda não fez o teste sem papel: tudo como na 5.0, nem com a impressora dizendo que acabou, e sem perguntar nada
+  conhecida({ viuFalta: false }); Object.assign(papel, { estado: 'sem', perguntas: 0 }); impressos.length = 0;
+  const log3 = api([pedido(11), pedido(12), pedido(13)]);
+  await espera(() => log3.normais().length === 3, 40000); // cada cupom abre um PowerShell de verdade, onde houver
+  assert.deepEqual(log3.normais().map((r) => [r.status, r.confirmacao]), Array(3).fill(['impresso', 'indisponivel']));
+  assert.deepEqual([saiu(), guarda.segurando(), papel.perguntas, avisos.length], [['Pedido 11', 'Pedido 12', 'Pedido 13'], false, 0, 5]);
 
   // impressora que não responde: tudo como antes (nunca segura)
   papel.muda = true; dados.sensor_papel = { [IMP]: { canal: null, lingua: null, em: new Date().toISOString() } }; impressos.length = 0;
   const log4 = api([pedido(20), pedido(21)]);
-  await espera(() => log4.normais().length === 2);
+  await espera(() => log4.normais().length === 2, 40000);
   assert.deepEqual([log4.normais().map((r) => [r.status, r.confirmacao]), saiu(), guarda.segurando()], [[['impresso', 'indisponivel'], ['impresso', 'indisponivel']], ['Pedido 20', 'Pedido 21'], false]);
+  stopWatcher(); await dorme(700);
+});
+
+test('o laço que caiu por um erro volta com pausar e retomar, como na 5.0', async (t) => {
+  zerar();
+  const log = api([{ get texto() { throw new Error('resposta estragada'); } }, pedido(30)]);
+  const quebrado = t.mock.method(require('../core/utils/logger'), 'error', () => { throw new Error('nem o log grava'); });
+  await assert.rejects(startWatcher(), /nem o log grava/);
+  quebrado.mock.restore();
+  stopWatcher(); startWatcher();
+  await espera(() => log.normais().length === 1, 40000);
+  assert.deepEqual(saiu(), ['Pedido 30']);
   stopWatcher(); await dorme(700);
 });

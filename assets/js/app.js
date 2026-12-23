@@ -95,7 +95,7 @@ function avaliar() {
       return {
         nivel: 'problema',
         titulo: 'A impressora não está respondendo',
-        explicacao: `Confira se ela está ligada, com a bobina no lugar e a tampa fechada. Assim que ela responder, ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
+        explicacao: `Confira se ela está ligada, com a bobina no lugar e a tampa fechada. Assim que ela responder, ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir.${papel.conferir ? ' Confira se o último cupom saiu inteiro: ele não se repete.' : ' Nada se perde.'}`,
         acao: calar,
         acao2: { label: 'Está tudo certo com ela, imprimir', fn: imprimirAssimMesmo }
       };
@@ -283,24 +283,25 @@ const PAPEL_DIZ = {
 };
 const PAPEL_CANAL = { serial: 'pela porta serial', usb: 'pela USB', rede: 'pela rede' };
 
+const PAPEL_SENSOR = { provado: ['dot-ok', 'Ela avisa quando acaba'], responde: ['dot-warn', 'Ela responde. Falta o teste 2'] };
+
 function renderPapel(p) {
-  const responde = p.sensor === 'provado' || p.sensor === 'responde';
-  const [dot, texto] = PAPEL_DIZ[p.papel] || (responde ? ['dot-ok', 'Ela avisa quando acaba'] : ['', 'Ela não avisa quando acaba']);
+  const [dot, texto] = PAPEL_DIZ[p.papel] || PAPEL_SENSOR[p.sensor] || ['', 'Ela não avisa quando acaba'];
   $('papel-dot').className = `dot ${dot}`;
   $('papel-agora').textContent = p.simulando ? `${texto} (simulação)` : texto;
   let como = 'Esta impressora ainda não respondeu sobre o papel. O sistema imprime normalmente, mas não tem como saber se o cupom saiu inteiro. Faça o teste 1.';
   if (p.lingua) {
     como = `${p.impressora} responde ${PAPEL_CANAL[p.canal?.tipo] || ''}${p.canal?.porta && p.canal.tipo !== 'rede' ? ` (${p.canal.porta})` : ''}, na língua ${p.lingua}. `
       + ({
-        provado: 'Já foi vista avisando que o papel acabou.',
-        responde: p.confiavel ? 'Faça o teste 2 para ter certeza de que ela percebe a falta.' : 'Falta o teste 2, sem papel, para o sistema confiar nela.',
-        desligado: 'O sistema não está usando essa resposta.'
+        provado: 'Passou no teste sem papel: quando acabar, os pedidos esperam.',
+        responde: 'Falta o teste 2, sem papel. Até lá o sistema imprime como sempre e não segura nenhum pedido.',
+        desligado: 'O sistema não está usando essa resposta: imprime como sempre.'
       }[p.sensor] || '');
   }
   if (p.ignorado) como = 'Por 12 horas o sistema imprime sem perguntar do papel: alguém mandou imprimir assim mesmo, ou ela acusou falta em três cupons seguidos. O teste 1 volta ao normal.';
   $('papel-como').textContent = como;
   $('btn-papel-trocado').classList.toggle('d-none', !p.simulando);
-  $('papel-usar').classList.toggle('d-none', !p.lingua);
+  $('papel-usar').classList.toggle('d-none', !['provado', 'desligado'].includes(p.sensor)); // sem o teste 2 não há o que ligar
   $('sw-papel').checked = p.sensor !== 'desligado';
 }
 

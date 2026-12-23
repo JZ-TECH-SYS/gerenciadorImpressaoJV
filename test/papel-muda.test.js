@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const m = require('./apoio/impressora-de-mentira');
 const sensor = require('../core/impressora/sensorPapel');
 const guarda = require('../core/impressora/guardaPapel');
-const { rastrearJob } = require('../core/impressora/confirmacao');
+const teste = require('../core/impressora/testePapel');
+const { rastrearJob, decidirTardios } = require('../core/impressora/confirmacao');
 const { startWatcher, stopWatcher } = require('../core/api/ticketWatcher');
 
 const { IMP, dados, impressos, hooks, papel, canal, zerar, conhecida, dorme, espera } = m;
@@ -14,6 +15,8 @@ test.after(() => { stopWatcher(); guarda.parar(); m.servidor.close(); setTimeout
 
 const saiu = () => impressos.map((o) => `${/Pedido \d+/.exec(o.msg)[0]}${o.msg.includes('2ª VIA') ? ' 2ª VIA' : ''}`);
 const cupom = (mais) => ({ idprint: null, documento: null, impressora: IMP, html: '<div>Pedido 9</div>', vias: 0, ...mais });
+const CONFIRA = 'a impressora parou de responder neste cupom: confira se ele saiu';
+const paraApi = () => decidirTardios(dados.impressao_tardios, new Map(), Date.now()).envios.map((e) => [e.idprint, e.status, e.erro]);
 
 let salto = 0; // cada teste começa 10 min depois do outro: o papel visto no anterior já não é recente
 /** O Windows de mentira: diz a porta (ou não responde) e cada pergunta "gasta" 15 s do relógio. */
@@ -35,20 +38,34 @@ test('desligada antes do cupom: insiste, segura sem mandar nada, e quando volta 
   assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9'], false]);
 });
 
-test('calou logo depois do cupom e não voltou: não conta como impresso, e sai de novo com 2ª VIA', async (t) => {
+test('calou logo depois do cupom e não voltou: não conta como impresso nem se repete, a loja confere; a outra via da comanda sai', async (t) => {
   windows(t); papel.muda = true;
   assert.equal(await guarda.saiuInteiro(IMP), false);
-  assert.equal(guarda.guardar(cupom({ vias: 1 })), 'a impressora parou de responder neste cupom: sai de novo com 2ª VIA');
+  assert.equal(guarda.guardar(cupom({ idprint: 9, vias: 1 })), CONFIRA);
+  guarda.guardar(cupom({ idprint: 9, html: '<div>Pedido 9 via B</div>' }));
+  assert.deepEqual([guarda.estado().muda, guarda.estado().esperando, guarda.estado().conferir], [true, 1, true], 'a tela não promete que ele sai sozinho');
+  await guarda.passo(); assert.deepEqual([impressos.length, guarda.segurando()], [0, true]);
   papel.muda = false; await guarda.passo();
-  assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9 2ª VIA'], false]);
+  assert.deepEqual([impressos.map((o) => o.msg), guarda.segurando(), guarda.estado().conferir], [['<div>Pedido 9 via B</div>'], false, false]);
+  assert.deepEqual(paraApi(), [[9, 'erro', CONFIRA]], 'e não "impresso" por causa da outra via');
 });
 
-test('calou logo depois de um guardado: ele sai de novo com a faixa, e só então o próximo', async (t) => {
-  windows(t); guarda.guardar(cupom()); guarda.guardar(cupom({ html: '<div>Pedido 10</div>' }));
+test('calou logo depois de um guardado: ele também não se repete, e o próximo só sai quando ela volta', async (t) => {
+  windows(t); guarda.guardar(cupom({ idprint: 9 })); guarda.guardar(cupom({ html: '<div>Pedido 10</div>' }));
   hooks.durante = async () => { papel.muda = impressos.length === 1; };
-  await guarda.passo(); assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9'], true]);
+  await guarda.passo(); assert.deepEqual([saiu(), guarda.segurando(), guarda.estado().conferir], [['Pedido 9'], true, true]);
   papel.muda = false; await guarda.passo();
-  assert.deepEqual([saiu(), guarda.segurando()], [['Pedido 9', 'Pedido 9 2ª VIA', 'Pedido 10'], false]);
+  assert.deepEqual([saiu(), guarda.segurando(), paraApi()], [['Pedido 9', 'Pedido 10'], false, [[9, 'erro', CONFIRA]]]);
+});
+
+test('teste 3 com impressora que cala de tampa aberta: não promete 2ª VIA; a simulação depois dele promete e cumpre', async (t) => {
+  windows(t); hooks.durante = async () => { papel.muda = impressos.length === 1; };
+  const r = await teste.testar('acabar_no_meio');
+  assert.deepEqual([r.ok, /não se repete/.test(r.texto), guarda.segurando()], [true, true, true]);
+  papel.muda = false; await guarda.passo(); assert.deepEqual([impressos.length, guarda.segurando()], [1, false]);
+  papel.muda = true; await guarda.saiuInteiro(IMP); // calou por último
+  await teste.testar('simular'); papel.muda = false; await teste.testar('papel_trocado'); await guarda.passo();
+  assert.deepEqual([impressos.length, impressos[2].msg.includes('2ª VIA'), guarda.segurando()], [3, true, false]);
 });
 
 test('calou só um instante (acordando, porta ocupada): segue a vida, sem dizer que ela confirmou', async (t) => {
@@ -83,6 +100,15 @@ test('cupom que demorou na fila do Windows não ganha a prova da impressora (pod
     guarda.provar(IMP, via, true); return via.confirmacao;
   };
   assert.deepEqual([await provada(3), await provada(10)], ['sensor_papel', 'fila_windows']);
+});
+
+test('comanda de duas vias: a 1ª falhou no Windows e a 2ª saiu cortada e se repetiu: a API não ouve "impresso" por causa da 2ª', async () => {
+  const fila = [{ texto: [1, 2].map((via) => ({ texto: `<div>Pedido 41 via ${via}</div>`, impressora: null })), idprint: 41, confirmar: true }];
+  global.fetch = async (url) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ result: (url.includes('cronImpressaoDiretav3') && fila.shift()) || { texto: [] } }), text: async () => '' });
+  hooks.durante = async (o) => { if (o.msg.includes('via 1')) throw new Error('Invalid deviceName provided'); papel.estado = o.msg.includes('2ª VIA') ? 'ok' : 'sem'; };
+  startWatcher(); await espera(() => guarda.segurando()); stopWatcher();
+  papel.estado = 'ok'; await espera(() => !guarda.segurando()); await dorme(600);
+  assert.deepEqual([impressos.length, impressos[2].msg.includes('2ª VIA'), paraApi()], [3, true, [[41, 'erro', 'Invalid deviceName provided']]]);
 });
 
 test('pausou e retomou no meio de um cupom: continua um laço só', async () => {

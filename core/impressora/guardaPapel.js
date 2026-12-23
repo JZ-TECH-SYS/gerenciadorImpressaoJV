@@ -3,9 +3,11 @@
 //   sem papel antes do cupom  → não imprime, guarda e segura a fila (os pedidos esperam no sistema);
 //   acabou no meio            → não conta como impresso; guarda para sair de novo;
 //   voltou o papel            → sai tudo sozinho, na ordem; o cortado sai inteiro com "2ª VIA" no topo;
-//   ela calou (tampa aberta, desligada, cabo) → segura também, se já provou que responde: quem solta é o papel ou a loja.
-// Reimprimir sozinho só vale aqui (João, 22/12/2026: cupom repetido e marcado custa menos que pedido perdido); no resto
-// segue a regra de 25/11: quem decide reimprimir é a loja.
+//   ela calou (desligada, cabo, tampa) → segura também: quem solta é ela ou a loja. O cupom em que ela calou não se
+//                               repete: fica com erro, para a loja conferir.
+// Nada disto acontece na loja que não passou no teste sem papel da tela Papel: lá é tudo como na 5.0 (João, 23/12/2026).
+// Reimprimir sozinho só vale para papel acabado (João, 22/12/2026: cupom repetido e marcado custa menos que pedido
+// perdido); no resto segue a regra de 25/11: quem decide reimprimir é a loja.
 // ponytail: segura a fila inteira, não por impressora — toda loja usa uma só (conferido em 22/12/2026).
 const Store = require('electron-store');
 const sensor = require('./sensorPapel');
@@ -14,7 +16,7 @@ const confirmacao = require('./confirmacao');
 const { info, warn } = require('../utils/printerLogger');
 
 const store = new Store();
-const CHAVE = 'cupons_sem_papel'; // [{ id, idprint, documento, impressora, html, vias, tentativas, detalhe, em }]; vias = quantas já foram para o papel
+const CHAVE = 'cupons_sem_papel'; // [{ id, idprint, documento, impressora, html, vias, conferir, tentativas, detalhe, em }]; vias = quantas já foram para o papel
 const VALIDADE_MS = 12 * 60 * 60 * 1000;
 const RECENTE_MS = 2 * 60 * 1000; // viu papel há menos que isto: imprime sem perguntar de novo
 const MAX_TENTATIVAS = 3;
@@ -25,9 +27,11 @@ const POUCO_MS = 30 * 60 * 1000;
 const VOLTA_MS = 3000;
 const DEMORA_MS = 10 * 60 * 1000;
 const SIMULACAO_MS = 3 * 60 * 1000;
+const CALOU = 'a impressora parou de responder neste cupom: confira se ele saiu';
 
 const acabou = (papel) => papel === 'sem' || papel === 'tampa' || papel === 'muda';
 const ultima = new Map(); // impressora → { papel, em }
+const calou = (impressora) => ultima.get(impressora)?.papel === 'muda';
 let falta = null; // { impressora, papel, desde, vista }
 let simulado = null; // { papel, ate }
 let ignorarAte = 0;
@@ -83,11 +87,13 @@ async function temPapel(impressora) {
   return !acabou(await ler(impressora, { confirma: true }) || await insistir(impressora));
 }
 
-// Computador ligado antes da impressora: ninguém respondeu na abertura. Depois de um cupom ela está ligada: pergunta.
-const RETENTA_MS = 10 * 60 * 1000;
+// Computador ligado antes da impressora: ninguém respondeu na abertura. Depois do 1º cupom ela está ligada: pergunta
+// mais uma vez, e só. A que não sabe responder não pode atrasar cupom o dia inteiro.
+const reperguntei = new Set();
 function reaprender(impressora) {
   const s = sensor.saber(impressora);
-  if (s?.viuPapel || s?.desligado || (s && Date.now() - Date.parse(s.em) < RETENTA_MS)) return;
+  if (s?.viuPapel || s?.desligado || reperguntei.has(impressora)) return;
+  reperguntei.add(impressora);
   sensor.descobrir(impressora).catch(() => {});
 }
 
@@ -129,13 +135,17 @@ function faltar(impressora, vista = true) {
   if (vista) avisar('aoFaltar');
 }
 
-/** Cupom que não saiu (`vias: 1` = saiu um pedaço). Sai sozinho quando ela voltar. Devolve o motivo, para a API. */
+/**
+ * Cupom que não saiu (`vias: 1` = saiu um pedaço). Sai sozinho quando ela voltar. Devolve o motivo, para a API.
+ * `conferir`: ela calou neste cupom, sem dizer que faltou papel. Este não sai de novo: termina com erro, para a loja.
+ */
 function guardar(cupom) {
-  store.set(CHAVE, [...lista(), { ...cupom, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, em: Date.now() }].slice(-50));
+  const conferir = cupom.vias > 0 && calou(cupom.impressora);
+  store.set(CHAVE, [...lista(), { ...cupom, conferir, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, em: Date.now() }].slice(-50));
   faltar(cupom.impressora);
-  const { muda } = estado();
-  if (cupom.vias) return `${muda ? 'a impressora parou de responder neste cupom' : 'acabou o papel no meio do cupom'}: sai de novo com 2ª VIA`;
-  return muda ? 'impressora não responde: sai sozinho quando ela voltar' : 'impressora sem papel: sai sozinho quando trocar a bobina';
+  if (conferir) return CALOU;
+  if (cupom.vias) return 'acabou o papel no meio do cupom: sai de novo com 2ª VIA';
+  return estado().muda ? 'impressora não responde: sai sozinho quando ela voltar' : 'impressora sem papel: sai sozinho quando trocar a bobina';
 }
 
 // white-space: o cupom é "pre", e linha mais larga que o papel faz o Chromium encolher a página inteira
@@ -168,6 +178,7 @@ function encerrar(c, via) {
 
 /** Imprime um cupom guardado. false = a próxima volta pergunta de novo antes de seguir (acabou, falhou ou ela calou). */
 async function soltar(c) {
+  if (c.conferir) { encerrar(c, { resultado: 'erro', etapa: 'papel', erro: CALOU, impressora: c.impressora, documento: c.documento }); return true; }
   const vias = c.vias + 1;
   // nome próprio na fila do Windows: a via anterior pode estar presa lá com o nome dela
   const documento = c.documento && c.vias ? `${c.documento}-${vias}via` : c.documento;
@@ -196,7 +207,7 @@ async function soltar(c) {
     const inteiro = await saiuInteiro(c.impressora);
     const emUso = vale(c.impressora);
     if (inteiro === false) {
-      if (emUso) return false;
+      if (emUso) { if (calou(c.impressora)) mudar(c, { conferir: true }); return false; }
       via = { resultado: 'erro', etapa: 'papel', erro: 'a impressora acusa falta de papel (ou cala) toda vez: confira se este cupom saiu' };
     } else provar(c.impressora, via, inteiro);
     seguir = inteiro !== null || !emUso;
@@ -279,7 +290,8 @@ function estado() {
     segurando: Boolean(falta),
     muda: Boolean(falta && vale(falta.impressora) && Date.now() - falta.vista > MUDA_MS), // nem respondeu: desligada? cabo?
     desde: falta?.desde || null,
-    esperando: lista().length,
+    esperando: lista().filter((c) => !c.conferir).length,
+    conferir: lista().some((c) => c.conferir), // um cupom em que ela calou: só a loja sabe se saiu
     simulando: simulando(),
     ignorado: Date.now() < ignorarAte,
   };

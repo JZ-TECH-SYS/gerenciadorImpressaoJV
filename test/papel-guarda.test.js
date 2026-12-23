@@ -28,13 +28,11 @@ test('"2ª VIA" entra no topo e o resto do cupom fica idêntico', () => {
 const cupom = (mais) => ({ idprint: null, documento: null, impressora: IMP, html: '<div>Pedido 9</div>', vias: 0, ...mais });
 const paraApi = () => decidirTardios(dados.impressao_tardios, new Map(), Date.now()).envios; // o que a API vai ouvir destes cupons
 
-test('não respondeu na abertura: pergunta de novo depois do 1º cupom, e não insiste a cada cupom', async () => {
-  zerar(); dados.sensor_papel = {};
-  assert.equal(await guarda.saiuInteiro(IMP), null);
-  await espera(() => dados.sensor_papel[IMP], 20000); // sobe o PowerShell de verdade, onde houver
-  const primeira = dados.sensor_papel[IMP].em; await dorme(30);
-  await guarda.saiuInteiro(IMP); await dorme(60);
-  assert.equal(dados.sensor_papel[IMP].em, primeira);
+test('não respondeu na abertura: pergunta de novo depois do 1º cupom, e só (quem não sabe responder não atrasa a loja)', async (t) => {
+  const perguntou = []; t.mock.method(sensor, 'descobrir', async (impressora) => { perguntou.push(impressora); return { papel: null, canal: null }; });
+  for (let i = 0; i < 4; i += 1) assert.equal(await guarda.saiuInteiro('NUNCA RESPONDEU'), null);
+  assert.deepEqual(perguntou, ['NUNCA RESPONDEU']);
+  assert.equal(await guarda.temPapel('NUNCA RESPONDEU'), true);
 });
 
 test('sensor de "pouco papel" que pisca com a bobina balançando: avisa uma vez', async () => {

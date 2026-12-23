@@ -102,13 +102,14 @@ test('desligada na abertura não esquece o que já sabia; trocou de porta, esque
   assert.equal(sensor.situacao(IMP), 'nao_responde');
 });
 
-test('a que vive dizendo "sem papel" nunca decide; depois de dizer que tem, decide', async () => {
+test('só decide depois do teste sem papel da tela: antes, nem dizendo que tem e que falta', async () => {
   zerar(); conhecida({ viuPapel: false, viuFalta: false });
-  papel.estado = 'sem';
-  assert.equal(await sensor.ler(IMP), 'sem');
-  assert.equal(sensor.confiavel(IMP), false);
-  papel.estado = 'ok';
-  await sensor.ler(IMP);
+  papel.estado = 'sem'; assert.equal(await sensor.ler(IMP), 'sem');
+  assert.equal(await sensor.provarSemPapel(IMP), null, 'a que nunca disse que tem papel nem faz o teste: pararia a loja');
+  papel.estado = 'ok'; await sensor.ler(IMP);
+  papel.estado = 'sem'; await sensor.ler(IMP);
+  assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [false, 'responde']);
+  assert.equal(await sensor.provarSemPapel(IMP), 'sem');
   assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [true, 'provado']);
 });
 
@@ -136,12 +137,14 @@ test('a que fica calada sem papel: o teste aprende, e o silêncio passa a valer 
   assert.equal(await sensor.ler(IMP), null, 'nem deu para falar com ela: não é falta de papel');
 });
 
-test('teste sem papel: a que diz que tem papel perde a confiança, e a loja pode ligar de novo', async () => {
+test('teste sem papel: a que diz que tem papel perde a confiança até passar; a que passou, a loja liga e desliga', async () => {
   zerar();
   assert.equal(await sensor.provarSemPapel(IMP), 'ok');
   assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [false, 'desligado']);
-  sensor.usar(IMP, true); assert.equal(sensor.confiavel(IMP), true);
+  sensor.usar(IMP, true); assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [false, 'responde']);
+  papel.estado = 'sem'; await sensor.provarSemPapel(IMP); assert.equal(sensor.confiavel(IMP), true);
   sensor.usar(IMP, false); assert.equal(sensor.confiavel(IMP), false);
+  sensor.usar(IMP, true); assert.equal(sensor.confiavel(IMP), true);
   dados.sensor_papel = {}; assert.equal(await sensor.provarSemPapel(IMP), null, 'sem o teste 1 não há o que provar');
 });
 

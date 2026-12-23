@@ -97,7 +97,10 @@ async function startWatcher() {
   ativo = true;
   if (rodando) return; // o de antes ainda está no cupom: ele mesmo continua
   rodando = true;
+  try { await laco(); } finally { rodando = false; } // caiu por um erro: pausar e retomar liga de novo
+}
 
+async function laco() {
   info('🔁 Iniciando watcher de impressão…', {
     metadata: { area: 'ticketWatcher' }
   });
@@ -214,7 +217,11 @@ async function startWatcher() {
           documento = reportar && process.platform === 'win32' ? `jv-${idprint}-${indice + 1}` : null;
           const msg = documento ? confirmacao.injetarTitulo(textoParaImprimir, documento) : textoParaImprimir;
           const largura = Number(store.get('printer_paper_mm')) || null;
-          const cupom = { idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg };
+          const cupom = {
+            idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg,
+            // a via anterior desta comanda que falhou de outro jeito: o "saiu" desta não pode apagar o erro daquela
+            detalhe: detalhe.filter((d) => d.resultado === 'erro' && d.etapa !== 'papel'),
+          };
           if (guardaPapel.segurando() || !(await guardaPapel.temPapel(printerName))) {
             via = { resultado: 'erro', etapa: 'papel', erro: guardaPapel.guardar({ ...cupom, vias: 0 }) };
             continue;
@@ -291,7 +298,6 @@ async function startWatcher() {
       await delay(3000);
     }
   }
-  rodando = false;
 }
 
 function stopWatcher() {

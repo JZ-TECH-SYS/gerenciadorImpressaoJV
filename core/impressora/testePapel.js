@@ -39,9 +39,9 @@ const CENARIOS = {
   async sem_papel(impressora) {
     const papel = await sensor.provarSemPapel(impressora);
     if (!papel) return { ok: false, texto: 'Não deu para falar com ela. Coloque a bobina, faça o teste 1 e volte aqui.' };
-    if (papel === 'calada') return { ok: true, texto: 'Sem papel ela para de responder. O sistema aprendeu: quando ela calar, os pedidos esperam.' };
+    if (papel === 'calada') return { ok: true, texto: 'Sem papel ela para de responder. O sistema aprendeu: de agora em diante, quando ela calar, os pedidos esperam.' };
     const ok = papel === 'sem' || papel === 'tampa';
-    return { ok, texto: ok ? `Ela percebeu: ${DIZ[papel]}.` : 'Sem a bobina, ela ainda diz que tem papel. O sistema não vai confiar nessa resposta.' };
+    return { ok, texto: ok ? `Ela percebeu: ${DIZ[papel]}. De agora em diante, quando acabar, os pedidos esperam e saem sozinhos.` : 'Sem a bobina, ela ainda diz que tem papel. O sistema não vai confiar nessa resposta: continua imprimindo como sempre.' };
   },
   async acabar_no_meio(impressora) {
     guarda.voltarAPerguntar(); // quem repete o teste não pode parecer um sensor doido
@@ -49,13 +49,16 @@ const CENARIOS = {
     const inteiro = await guarda.saiuInteiro(impressora);
     if (inteiro === false) {
       guarda.guardar({ ...cupom, vias: 1 });
-      return { ok: true, texto: 'Percebeu que o cupom saiu cortado. Feche a tampa com a bobina no lugar: ele sai de novo, inteiro, com 2ª VIA.' };
+      return { ok: true, texto: guarda.estado().conferir
+        ? 'Percebeu que ela parou de responder no meio do cupom. Feche a tampa com a bobina no lugar: os pedidos voltam a sair. Este cupom não se repete: num pedido de verdade, ele ficaria com erro para a loja conferir.'
+        : 'Percebeu que o cupom saiu cortado. Feche a tampa com a bobina no lugar: ele sai de novo, inteiro, com 2ª VIA.' };
     }
     return { ok: false, texto: inteiro ? 'Para ela, o cupom saiu inteiro. Se você abriu a tampa, tente de novo abrindo mais cedo.' : 'Ela não respondeu depois do cupom. Faça antes os testes 1 e 2.' };
   },
   async simular(impressora) {
     const cupom = await imprimirTeste(impressora, 6, 'Simulação: vamos fingir que o papel acabou aqui');
     guarda.simular('sem');
+    await guarda.ler(impressora);
     guarda.guardar({ ...cupom, vias: 1 });
     return { ok: true, texto: 'Fingindo que o papel acabou: os pedidos novos estão esperando. Clique em "Pronto, troquei o papel" (ou espere 3 minutos).' };
   },
