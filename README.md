@@ -18,6 +18,9 @@ JZ TECH ZAP. Cada computador tem o **próprio token**, que só imprime as comand
 - Falta de papel (v5.1): `sensorPapel.js` pergunta à impressora, `guardaPapel.js` segura a fila e reimprime o cupom
   cortado com "2ª VIA" (só na loja que passou no teste sem papel; nas outras é tudo como na 5.0), `testePapel.js` é a
   aba Papel (`core/impressora/`; o porquê em `docs/impressao/sensor-de-papel.md`)
+- Computador acordado (v5.1.1): com o programa aberto ele não dorme sozinho (`powerSaveBlocker`, no `main.js`). No
+  Vaqueiro ele dormia no meio do expediente e o cupom esperava alguém mexer no mouse: 11 vezes de 27/11 a 23/12/2026,
+  até 25 min. A tela apaga normalmente; desligar, fechar a tampa ou mandar suspender continua valendo.
 - Credencial da API: `core/api/tokenDoComputador.js`
 
 ## Token do computador (v5.0)

@@ -1,7 +1,7 @@
 // v5.1 — perguntar à impressora se tem papel: línguas, caminhos, o que se aprende. Node puro: npm test
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const m = require('./apoio/impressora-de-mentira');
 const sensor = require('../core/impressora/sensorPapel');
 
@@ -37,6 +37,33 @@ test('serial: abre na velocidade com que o Windows imprime nela', { skip: powers
   const casos = { '115200,n,8,1': '115200 None 8 One', '19200,e,7,2,x': '19200 Even 7 Two', '9600,o,8,1': '9600 Odd 8 One', '': '9600 None 8 One' };
   const ps = Object.keys(casos).map((c) => `$c = @('${c}' -split ','); ${monta} "$($s.BaudRate) $($s.Parity) $($s.DataBits) $($s.StopBits)"`).join('; ');
   assert.deepEqual(execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 30000 }).trim().split(/\r?\n/), Object.values(casos));
+});
+
+// v5.1.1 — na Capucho o programa ouviu ArgumentException de uma impressora ligada, 7 s depois de imprimir. "pipe\\…" não é
+// porta serial para o .NET: a mesma recusa, no mesmo Open(). Do outro lado do cano, uma impressora de mentira.
+test('serial que o .NET recusa (a COM virtual da ELGIN i9): abre direto e a conversa é a mesma', { skip: powershell }, async (t) => {
+  const cano = `jv-teste-${process.pid}`;
+  const impressora = spawn('powershell.exe', ['-NoProfile', '-Command', `$p = New-Object IO.Pipes.NamedPipeServerStream('${cano}', 'InOut', 1, 'Byte', 'Asynchronous', 64, 64); 'PRONTO'; `
+    + "$p.WaitForConnection(); $b = New-Object byte[] 6; $n = 0; while ($n -lt 6) { $n += $p.Read($b, $n, 6 - $n) }; ($b -join ','); $p.Write([byte[]]@(0x72, 0x32), 0, 2); [void]$p.Read($b, 0, 1)"]);
+  t.after(() => impressora.kill());
+  let ouviu = '';
+  await new Promise((r) => { impressora.stdout.on('data', (d) => { ouviu += d; if (ouviu.includes('PRONTO')) r(); }); });
+  const runPs = (script, timeout) => new Promise((ok, erro) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], { timeout }, (e, saida) => (e ? erro(e) : ok(saida)));
+  });
+  assert.deepEqual(await sensor.perguntar({ tipo: 'serial', porta: `pipe\\${cano}` }, 'escpos', { runPs }), ['sem']);
+  assert.match(ouviu, /16,4,4,16,4,2/, 'a pergunta chegou inteira');
+  await assert.rejects(sensor.perguntar({ tipo: 'serial', porta: 'pipe\\jv-nao-existe' }, 'escpos', { runPs }), /porta COM nao abriu/);
+});
+
+test('Windows que não respondeu: a tela diz isso (e não o comando); só quem nunca respondeu espera o computador frio', async () => {
+  const limites = [];
+  const frio = async (_script, ms) => { limites.push(ms); throw new Error("Command failed: powershell.exe -NoProfile -Command $n = 'x'\nnão deu"); };
+  dados.sensor_papel = {};
+  assert.match((await sensor.descobrir(IMP, { runPs: frio })).motivo, /^o Windows não respondeu/);
+  conhecida();
+  await sensor.descobrir(IMP, { runPs: frio });
+  assert.deepEqual(limites, [60000, 15000], 'com a impressora já conhecida pode haver cupom esperando esta resposta');
 });
 
 test('a língua da marca só vai para a impressora da marca', () => {

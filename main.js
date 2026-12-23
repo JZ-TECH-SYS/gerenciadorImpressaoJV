@@ -17,6 +17,7 @@ const {
   dialog,
   ipcMain,
   crashReporter,
+  powerSaveBlocker,
   shell
 } = require('electron');
 
@@ -283,6 +284,10 @@ if (!hasSingleInstanceLock) {
     }
 
     configureAutoLaunch();
+
+    // v5.1.1: com o programa aberto o computador não dorme sozinho. Dormindo, o pedido espera alguém mexer no mouse: no
+    // Vaqueiro foram 11 vezes em um mês no meio do expediente, até 25 min. A tela apaga do mesmo jeito.
+    powerSaveBlocker.start('prevent-app-suspension');
 
     // Crash de qualquer renderer (janela de impressao inclusa) vira log —
     // e NAO derruba o app (protecao critica das impressoras termicas).
