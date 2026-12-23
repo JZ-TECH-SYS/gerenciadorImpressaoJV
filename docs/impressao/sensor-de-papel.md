@@ -39,7 +39,7 @@ dito antes que **tem** papel (teste 1).
 |---|---|---|
 | O Rancho, Ditali, Vaqueiro | Bematech MP-4200 HS (COM3), POS-80C (USB002), TANCA TP-550 (USB001) | **Sim.** Falta só o teste da aba Papel |
 | Capucho | ELGIN i9 (COM3) | Não, por **defeito nosso**: ligada, 7 s depois de imprimir, a porta foi recusada pelo .NET (`ArgumentException` no `SerialPort.Open()`), porque o driver da COM virtual não responde às perguntas de porta serial. Na 5.1.1, recusou: abre direto (`CreateFile`), como já era nas `USBnnn` |
-| Tempero | Daruma DR800 (COM5) | Não: o computador frio levou mais de 15 s para abrir o PowerShell. Na 5.1.1, a impressora que nunca respondeu tem 60 s; a que já respondeu continua com 15 s, porque pode haver cupom esperando |
+| Tempero | Daruma DR800 (COM5) | Só depois do 1º cupom (em ESC/POS): na abertura, o computador frio levou mais de 15 s para abrir o PowerShell. Na 5.1.1, a impressora que nunca respondeu tem 60 s; a que já respondeu continua com 15 s, porque pode haver cupom esperando |
 | Luna | EPSON TM-T (rede) | Não: aceitou a conexão e ficou calada, com o Windows dizendo "Sem papel" e 3 trabalhos presos desde a véspera. Conferir de novo depois da bobina |
 
 O conserto da Capucho foi provado num Windows de verdade com uma porta que o .NET recusa com o mesmo erro (teste "serial
