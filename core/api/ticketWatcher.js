@@ -46,9 +46,9 @@ function getPrintingStatus() {
   };
 }
 
-/** v4.1: true enquanto há ciclo de impressão ou resultado a caminho da API. */
+/** v4.1: true enquanto há ciclo de impressão ou resultado a caminho da API (v5.1: ou cupom esperando papel). */
 function isPrinting() {
-  return ocupado || confirmacao.enviosPendentes() > 0;
+  return ocupado || confirmacao.enviosPendentes() > 0 || guardaPapel.segurando();
 }
 
 // Uma via do `detalhe` do POST impressao/resultado; `r` sobrescreve os padrões.
@@ -242,7 +242,7 @@ async function startWatcher() {
             if (inteiro === false) {
               guardaPapel.guardar({ ...cupom, cortado: true });
               via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: 'acabou o papel no meio do cupom: sai de novo com 2ª VIA' };
-            } else if (inteiro && via.resultado === 'impresso') via.confirmacao = 'sensor_papel';
+            } else if (inteiro && via.resultado === 'impresso' && sensorPapel.situacao(printerName) === 'provado') via.confirmacao = 'sensor_papel';
             info('Resultado da via na fila', { metadata: { idprint, documento, impressora: printerName, ...via } });
             if (via.resultado === 'erro') {
               ultimoErroImpressao = { em: new Date().toISOString(), erro: via.erro, ticket: ticketRef };

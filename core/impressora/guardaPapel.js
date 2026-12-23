@@ -5,6 +5,7 @@
 //   voltou o papel            → sai tudo sozinho, na ordem; o cortado sai inteiro com "2ª VIA" no topo.
 // Reimprimir sozinho só vale aqui (João, 22/12/2026: cupom repetido e marcado custa menos que pedido perdido); no resto
 // segue a regra de 25/11: quem decide reimprimir é a loja.
+// ponytail: segura a fila inteira, não por impressora — toda loja usa uma só (conferido em 22/12/2026).
 const Store = require('electron-store');
 const sensor = require('./sensorPapel');
 const imprimirHTML = require('./imprimirHtml');
@@ -25,7 +26,7 @@ const ultima = new Map(); // impressora → { papel, em }
 let falta = null; // { impressora, papel, desde, vista }
 let simulado = null; // { papel, ate }
 let ignorarAte = 0;
-let avisos = { aoFaltar() {}, aoVoltar() {} };
+let avisos = { aoFaltar() {}, aoVoltar() {}, aoAcabar() {} };
 let timer = null;
 
 const lista = () => {
@@ -37,7 +38,10 @@ const vale = (impressora) => simulando() || (Date.now() >= ignorarAte && sensor.
 
 async function ler(impressora, opcoes) {
   const papel = simulando() ? simulado.papel : await sensor.ler(impressora, opcoes);
-  if (papel) ultima.set(impressora, { papel, em: Date.now() });
+  if (!papel) return null;
+  const antes = ultima.get(impressora)?.papel;
+  ultima.set(impressora, { papel, em: Date.now() });
+  if (papel === 'pouco' && antes !== 'pouco' && sensor.confiavel(impressora)) avisos.aoAcabar(estado()); // só na virada
   return papel;
 }
 
@@ -50,17 +54,19 @@ async function temPapel(impressora) {
 }
 
 // Computador ligado antes da impressora: ninguém respondeu na abertura. Depois de um cupom ela está ligada: pergunta.
-const RETENTA_MS = 30 * 60 * 1000;
+const RETENTA_MS = 10 * 60 * 1000;
 function reaprender(impressora) {
   const s = sensor.saber(impressora);
-  if (s?.lingua || (s && Date.now() - Date.parse(s.em) < RETENTA_MS)) return;
+  if (s?.viuPapel || s?.desligado || (s && Date.now() - Date.parse(s.em) < RETENTA_MS)) return;
   sensor.descobrir(impressora).catch(() => {});
 }
 
 /** Depois do cupom: true = a impressora confirma que ainda tem papel; false = acabou no meio; null = não respondeu. */
 async function saiuInteiro(impressora) {
+  // a loja mandou imprimir assim mesmo, mas o sensor voltou a dizer que tem papel: não estava travado
+  if (Date.now() < ignorarAte && !acabou(await sensor.ler(impressora) || 'sem')) ignorarAte = 0;
   if (!vale(impressora)) { reaprender(impressora); return null; }
-  const papel = await ler(impressora, { vezes: 3 });
+  const papel = await ler(impressora, { vezes: 4 }); // ~3 s: ela ainda imprime o que está na memória
   return papel ? !acabou(papel) : null;
 }
 
@@ -112,7 +118,7 @@ async function soltar(c) {
   }
   info('Papel: cupom guardado impresso', { metadata: { idprint: c.idprint, segundaVia: c.cortado, impressora: c.impressora } });
   if (c.idprint && !lista().some((x) => x.idprint === c.idprint)) {
-    confirmacao.avisarSaiu(c.idprint, c.impressora, inteiro ? 'sensor_papel' : 'fila_windows');
+    confirmacao.avisarSaiu(c.idprint, c.impressora, inteiro && sensor.situacao(c.impressora) === 'provado' ? 'sensor_papel' : 'fila_windows');
   }
   return true;
 }
@@ -180,6 +186,7 @@ function estado() {
     impressora,
     canal: s?.canal || null,
     lingua: s?.lingua ? sensor.LINGUAS[s.lingua].nome : null,
+    sensor: sensor.situacao(impressora),
     confiavel: sensor.confiavel(impressora),
     papel: falta?.papel || (Date.now() - (u?.em || 0) < RECENTE_MS ? u.papel : null),
     segurando: Boolean(falta),

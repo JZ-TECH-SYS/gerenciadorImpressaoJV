@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // ── papel (v5.1) ──
   testarPapel: (cenario) => ipcRenderer.invoke('papel:testar', cenario),
-  perguntarPapel: () => ipcRenderer.invoke('papel:perguntar'),
+  usarSensorPapel: (sim) => ipcRenderer.invoke('papel:usar', sim),
   imprimirAssimMesmo: () => ipcRenderer.invoke('papel:imprimirAssimMesmo'),
   silenciarPapel: () => ipcRenderer.invoke('papel:silenciar'),
 

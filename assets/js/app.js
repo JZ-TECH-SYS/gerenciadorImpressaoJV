@@ -81,14 +81,15 @@ function avaliar() {
   const papel = o.papel || {};
   if (papel.segurando) {
     const n = papel.esperando;
+    const guardados = n === 1 ? '1 cupom sai sozinho' : `${n} cupons saem sozinhos`;
+    const calar = { label: 'Parar o som', fn: () => window.api.silenciarPapel() };
     return {
       nivel: 'problema',
       titulo: `${papel.simulando ? 'Simulação: ' : ''}${papel.papel === 'tampa' ? 'A tampa da impressora está aberta' : 'Acabou o papel da impressora'}`,
-      explicacao: `Troque a bobina e feche a tampa: ${n ? `${n} cupom(ns) sai(em) sozinho(s) e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
-      acao: papel.simulando
-        ? { label: 'Pronto, troquei o papel', fn: () => rodarTeste('papel_trocado') }
-        : { label: 'Tem papel, imprimir assim mesmo', fn: imprimirAssimMesmo },
-      som: true
+      explicacao: `${papel.papel === 'tampa' ? 'Confira a bobina' : 'Troque a bobina'} e feche a tampa: ${n ? `${guardados} e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
+      acao: papel.simulando ? { label: 'Pronto, troquei o papel', fn: () => rodarTeste('papel_trocado') } : calar,
+      // discreto de propósito: quem clica sem ter papel perde cupom
+      acao2: papel.simulando ? calar : { label: 'Tem papel, imprimir assim mesmo', fn: imprimirAssimMesmo }
     };
   }
   if (imp.configurada && imp.pausadoPeloUsuario) {
@@ -147,15 +148,11 @@ function renderTudo() {
   sem.className = `semaforo nivel-${st.nivel}`;
   $('sem-titulo').textContent = st.titulo;
   $('sem-explicacao').textContent = st.explicacao;
-  const btnAcao = $('sem-acao');
-  if (st.acao) {
-    btnAcao.textContent = st.acao.label;
-    btnAcao.onclick = st.acao.fn;
-    btnAcao.classList.remove('d-none');
-  } else {
-    btnAcao.classList.add('d-none');
+  for (const [id, acao] of [['sem-acao', st.acao], ['sem-acao2', st.acao2]]) {
+    const botao = $(id);
+    botao.classList.toggle('d-none', !acao);
+    if (acao) { botao.textContent = acao.label; botao.onclick = acao.fn; }
   }
-  $('sem-silenciar').classList.toggle('d-none', !st.som);
 
   if (!o) return;
   renderPapel(o.papel || {});
@@ -278,17 +275,24 @@ const PAPEL_DIZ = {
 const PAPEL_CANAL = { serial: 'pela porta serial', usb: 'pela USB', rede: 'pela rede' };
 
 function renderPapel(p) {
-  const [dot, texto] = PAPEL_DIZ[p.papel] || ['', p.lingua ? 'Responde (pergunte para ver agora)' : 'Ainda não respondeu'];
+  const responde = p.sensor === 'provado' || p.sensor === 'responde';
+  const [dot, texto] = PAPEL_DIZ[p.papel] || (responde ? ['dot-ok', 'Ela avisa quando acaba'] : ['', 'Ela não avisa quando acaba']);
   $('papel-dot').className = `dot ${dot}`;
   $('papel-agora').textContent = p.simulando ? `${texto} (simulação)` : texto;
-  let como = 'Esta impressora não responde sobre o papel. O sistema imprime normalmente, mas não tem como saber se o cupom saiu. Faça o teste 1.';
+  let como = 'Esta impressora ainda não respondeu sobre o papel. O sistema imprime normalmente, mas não tem como saber se o cupom saiu inteiro. Faça o teste 1.';
   if (p.lingua) {
     como = `${p.impressora} responde ${PAPEL_CANAL[p.canal?.tipo] || ''}${p.canal?.porta && p.canal.tipo !== 'rede' ? ` (${p.canal.porta})` : ''}, na língua ${p.lingua}. `
-      + (p.confiavel ? 'O sistema já usa essa resposta.' : 'Falta o teste 2, sem papel, para o sistema confiar nela.');
+      + ({
+        provado: 'Já foi vista avisando que o papel acabou.',
+        responde: p.confiavel ? 'Faça o teste 2 para ter certeza de que ela percebe a falta.' : 'Falta o teste 2, sem papel, para o sistema confiar nela.',
+        desligado: 'O sistema não está usando essa resposta.'
+      }[p.sensor] || '');
   }
   if (p.ignorado) como = 'Você mandou imprimir assim mesmo: por 12 horas o sistema não pergunta sobre o papel. O teste 1 volta ao normal.';
   $('papel-como').textContent = como;
   $('btn-papel-trocado').classList.toggle('d-none', !p.simulando);
+  $('papel-usar').classList.toggle('d-none', !p.lingua);
+  $('sw-papel').checked = p.sensor !== 'desligado';
 }
 
 async function rodarTeste(cenario) {
@@ -315,13 +319,8 @@ document.querySelectorAll('.papel-teste').forEach((caixa) => {
   caixa.querySelector('button').addEventListener('click', () => rodarTeste(caixa.dataset.cenario));
 });
 $('btn-papel-trocado').addEventListener('click', () => rodarTeste('papel_trocado'));
-$('btn-papel-perguntar').addEventListener('click', async () => {
-  const b = $('btn-papel-perguntar');
-  b.disabled = true; b.textContent = 'Perguntando…';
-  try { await window.api.perguntarPapel(); await pollOverview(); } finally { b.disabled = false; b.textContent = 'Perguntar agora'; }
-});
+$('sw-papel').addEventListener('change', async (e) => { await window.api.usarSensorPapel(e.target.checked); pollOverview(); });
 async function imprimirAssimMesmo() { await window.api.imprimirAssimMesmo(); pollOverview(); }
-$('sem-silenciar').addEventListener('click', () => window.api.silenciarPapel());
 
 /* ── Configurações: tela Conectar (usuário e senha → token deste computador) ── */
 $('btn-outro-usuario').addEventListener('click', () => {

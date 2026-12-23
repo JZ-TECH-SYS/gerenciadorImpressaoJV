@@ -271,7 +271,7 @@ async function enviarHeartbeat() {
       impressoras,
       ultimos_erros: ultimosErros,
       vias_travadas: viasTravadas(),
-      sensor: papel.lingua ? `${papel.canal.tipo} · ${papel.lingua}` : null,
+      sensor: papel.sensor,
       esperando_papel: papel.esperando,
     }, 5000);
     if (res && !res.ok) throw new Error(`HTTP ${res.status}`);

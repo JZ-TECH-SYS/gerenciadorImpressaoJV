@@ -1,0 +1,141 @@
+// v5.1 — perguntar à impressora se tem papel: línguas, caminhos, o que se aprende. Node puro: npm test
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const m = require('./apoio/impressora-de-mentira');
+const sensor = require('../core/impressora/sensorPapel');
+
+const { IMP, dados, papel, zerar, conhecida, dorme } = m;
+test.before(m.abrir);
+test.after(() => { m.servidor.close(); setTimeout(() => process.exit(), 200).unref(); });
+
+test('ESC/POS: papel, pouco papel, sem papel, tampa e lixo', () => {
+  const { le } = sensor.LINGUAS.escpos;
+  assert.equal(le([0x12, 0x12]), 'ok');
+  assert.equal(le([0x1e, 0x12]), 'pouco');
+  assert.equal(le([0x7e, 0x32]), 'sem');
+  assert.equal(le([0x12, 0x32]), 'sem'); // parou por falta de papel (DLE EOT 2)
+  assert.equal(le([0x12, 0x16]), 'tampa');
+  assert.equal(le([0x72]), 'sem'); // só respondeu a primeira
+  for (const lixo of [[], [0x00], [0xff], [0x20], [0x39, 0x36]]) assert.equal(le(lixo), null);
+});
+
+test('línguas das marcas (ACBr): Bematech, Daruma e Elgin', () => {
+  const { bematech, daruma, elgin } = sensor.LINGUAS;
+  assert.deepEqual([[0, 0x90], [0, 0x92], [0, 0x94], [0, 0xb0], [0, 0x10], [0x10], []].map((r) => bematech.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null, null]);
+  assert.deepEqual([[0x10, 0x10], [0x10, 0x11], [0x30, 0x10], [0x10, 0x12], [0x90], []].map((r) => daruma.le(r)), ['ok', 'pouco', 'sem', 'sem', 'tampa', null]);
+  assert.deepEqual([[0x09], [0x19], [0x0b], [0x01], []].map((r) => elgin.le(r)), ['ok', 'pouco', 'sem', 'tampa', null]);
+});
+
+test('a língua da marca só vai para a impressora da marca', () => {
+  assert.deepEqual(sensor.linguasDe('POS-80C'), ['escpos']);
+  assert.deepEqual(sensor.linguasDe('Bematech MP-4200 HS'), ['escpos', 'bematech']);
+  assert.deepEqual(sensor.linguasDe('Daruma DR800 Spooler'), ['escpos', 'daruma']);
+  assert.deepEqual(sensor.linguasDe(IMP), ['escpos', 'elgin']);
+});
+
+test('caminho pela porta do Windows', () => {
+  assert.deepEqual(sensor.canalDe({ porta: 'COM3:' }), { tipo: 'serial', porta: 'COM3' });
+  assert.deepEqual(sensor.canalDe({ porta: 'USB002' }), { tipo: 'usb', porta: 'USB002' });
+  assert.deepEqual(sensor.canalDe({ porta: '192.168.1.23', host: '192.168.1.23' }), { tipo: 'rede', host: '192.168.1.23', porta: 9100 });
+  for (const porta of ['Bematech_COM3:', 'LPT1:', 'nul:', '\\\\CAIXA\\POS', undefined]) assert.equal(sensor.canalDe({ porta }), null);
+});
+
+test('texto do PowerShell vira respostas', () => {
+  assert.deepEqual(sensor.lerSaida('12-12;72-32\r\n'), [[0x12, 0x12], [0x72, 0x32]]);
+  assert.deepEqual(sensor.lerSaida(';12;'), [[0x12]]); // volta sem resposta não aparece
+  assert.deepEqual(sensor.lerSaida(''), []);
+});
+
+// PowerShell de mentira: responde a porta e, pela serial, só na língua da marca (ENQ = 5)
+const ps = (porta, largura, pedidos = []) => async (script) => {
+  pedidos.push(script);
+  if (script.includes('Win32_Printer')) return JSON.stringify({ porta, host: null, numero: null, largura });
+  return script.includes('@(5)') ? '09' : '';
+};
+
+test('descobre sozinho: porta serial, tenta ESC/POS e depois a língua da marca', async () => {
+  dados.sensor_papel = {};
+  const pedidos = [];
+  const r = await sensor.descobrir(IMP, { runPs: ps('COM3:', 80, pedidos) });
+  assert.deepEqual([r.papel, r.lingua, r.canal], ['ok', 'elgin', { tipo: 'serial', porta: 'COM3' }]);
+  assert.ok(pedidos[1].includes("SerialPort 'COM3'") && pedidos[1].includes('@(16,4,4,16,4,2)'));
+  assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [false, 'responde'], 'sem assinatura própria só decide depois do teste sem papel');
+  assert.equal(await sensor.provarSemPapel(IMP, { runPs: async () => '0b;0b' }), 'sem');
+  assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [true, 'provado']);
+});
+
+test('impressora de escritório não recebe pergunta sozinha; no teste da tela, recebe', async () => {
+  delete dados.printer_paper_mm;
+  for (const [largura, forcar, fala] of [[210, false, false], [0, false, false], [210, true, true], [58, false, true], [80, false, true]]) {
+    dados.sensor_papel = {};
+    const pedidos = [];
+    const r = await sensor.descobrir('Laser da sala', { runPs: ps('USB001', largura, pedidos), forcar });
+    assert.equal(pedidos.length > 1, fala, `papel de ${largura} mm, forçar=${forcar}`);
+    if (!fala) assert.match(r.motivo, /não parece impressora de cupom/);
+  }
+  dados.printer_paper_mm = 80;
+});
+
+test('desligada na abertura não esquece o que já sabia; trocou de porta, esquece', async () => {
+  conhecida({ canal: { tipo: 'serial', porta: 'COM3' } });
+  const muda = (porta) => async (script) => (script.includes('Win32_Printer') ? JSON.stringify({ porta, largura: 80 }) : '');
+  await sensor.descobrir(IMP, { runPs: muda('COM3:') });
+  assert.equal(sensor.situacao(IMP), 'provado');
+  await sensor.descobrir(IMP, { runPs: async () => { throw new Error('PowerShell frio'); } });
+  assert.equal(sensor.situacao(IMP), 'provado');
+  await sensor.descobrir(IMP, { runPs: muda('COM7:') });
+  assert.equal(sensor.situacao(IMP), 'nao_responde');
+});
+
+test('a que vive dizendo "sem papel" nunca decide; depois de dizer que tem, decide', async () => {
+  zerar(); conhecida({ viuPapel: false, viuFalta: false });
+  papel.estado = 'sem';
+  assert.equal(await sensor.ler(IMP), 'sem');
+  assert.equal(sensor.confiavel(IMP), false);
+  papel.estado = 'ok';
+  await sensor.ler(IMP);
+  assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [true, 'provado']);
+});
+
+test('rede: lê de verdade no socket; vale a pior resposta; muda ou desligada = null', async () => {
+  zerar();
+  for (const e of ['ok', 'pouco', 'sem', 'tampa']) { papel.estado = e; assert.equal(await sensor.ler(IMP), e); }
+  papel.estado = 'ok'; setTimeout(() => { papel.estado = 'sem'; }, 300); // ainda imprimindo quando perguntou
+  assert.equal(await sensor.ler(IMP, { vezes: 2 }), 'sem');
+  papel.muda = true;
+  assert.equal(await sensor.ler(IMP), null);
+  dados.sensor_papel[IMP].canal = { tipo: 'rede', host: '127.0.0.1', porta: 1 };
+  assert.equal(await sensor.ler(IMP), null);
+  assert.equal(await sensor.ler('OUTRA'), null);
+});
+
+test('a que fica calada sem papel: o teste aprende, e o silêncio passa a valer como falta', async () => {
+  zerar(); conhecida({ viuFalta: false });
+  papel.muda = true;
+  assert.equal(await sensor.provarSemPapel(IMP), 'calada');
+  assert.equal(sensor.situacao(IMP), 'provado');
+  assert.equal(await sensor.ler(IMP), 'sem');
+  setTimeout(() => { papel.muda = false; }, 1200); // calou só porque estava imprimindo
+  assert.equal(await sensor.ler(IMP), 'ok');
+  dados.sensor_papel[IMP].canal = { tipo: 'rede', host: '127.0.0.1', porta: 1 };
+  assert.equal(await sensor.ler(IMP), null, 'nem deu para falar com ela: não é falta de papel');
+});
+
+test('teste sem papel: a que diz que tem papel perde a confiança, e a loja pode ligar de novo', async () => {
+  zerar();
+  assert.equal(await sensor.provarSemPapel(IMP), 'ok');
+  assert.deepEqual([sensor.confiavel(IMP), sensor.situacao(IMP)], [false, 'desligado']);
+  sensor.usar(IMP, true); assert.equal(sensor.confiavel(IMP), true);
+  sensor.usar(IMP, false); assert.equal(sensor.confiavel(IMP), false);
+  dados.sensor_papel = {}; assert.equal(await sensor.provarSemPapel(IMP), null, 'sem o teste 1 não há o que provar');
+});
+
+test('uma conversa por vez: a leitura espera a impressão soltar', async () => {
+  zerar();
+  const ordem = [];
+  const soltar = await sensor.pegar();
+  const leitura = sensor.ler(IMP).then(() => ordem.push('leu'));
+  await dorme(120); ordem.push('imprimiu'); soltar(); soltar();
+  await leitura;
+  assert.deepEqual(ordem, ['imprimiu', 'leu']);
+});

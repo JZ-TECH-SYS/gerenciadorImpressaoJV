@@ -11,57 +11,62 @@ const { info } = require('../utils/printerLogger');
 const { runPowerShell, psTexto } = require('../utils/powershell');
 
 const store = new Store();
-const CHAVE = 'sensor_papel'; // { [impressora]: { canal, lingua, provado, em } }
+const CHAVE = 'sensor_papel'; // { [impressora]: { canal, lingua, viuPapel, viuFalta, calada, desligado, em } }
 const ESPERA_MS = 800; // cada resposta; a impressora responde em milissegundos
+const LARGURA_CUPOM_MM = 120; // papel padrão do driver: 58, 73, 80… é de cupom; A4 tem 210
 const bit = (b, n) => Boolean(b & (1 << n));
 
 /**
  * O que perguntar e o que a resposta quer dizer: 'ok' | 'pouco' | 'sem' | 'tampa' | null (não é resposta dela).
  * `certa`: a resposta tem assinatura própria (não dá para confundir com lixo); as outras só valem depois do teste
- * sem papel na tela Papel (`provado`).
+ * sem papel da tela Papel.
  */
 const LINGUAS = {
   // Epson e compatíveis (Elgin, Tanca, HPRT, POS-58/80…): DLE EOT 4 = papel, DLE EOT 2 = por que parou
   escpos: {
     nome: 'ESC/POS',
     certa: true,
-    perguntas: [{ envia: [0x10, 0x04, 0x04], volta: 1 }, { envia: [0x10, 0x04, 0x02], volta: 1 }],
+    envia: [0x10, 0x04, 0x04, 0x10, 0x04, 0x02],
+    volta: 2,
     le([papel, parada]) {
-      const vale = (r) => Boolean(r?.length) && (r[0] & 0x93) === 0x12; // bits fixos do comando
+      const vale = (b) => (b & 0x93) === 0x12; // bits fixos do comando
       if (!vale(papel)) return null;
-      if (papel[0] & 0x60 || (vale(parada) && bit(parada[0], 5))) return 'sem';
-      if (vale(parada) && bit(parada[0], 2)) return 'tampa';
-      return papel[0] & 0x0c ? 'pouco' : 'ok';
+      if (papel & 0x60 || (vale(parada) && bit(parada, 5))) return 'sem';
+      if (vale(parada) && bit(parada, 2)) return 'tampa';
+      return papel & 0x0c ? 'pouco' : 'ok';
     },
   },
   bematech: {
     nome: 'Bematech',
-    perguntas: [{ envia: [0x1d, 0xf8, 0x31], volta: 5 }],
-    le([r]) {
-      if (!r || r.length < 2) return null;
-      if (bit(r[1], 2) || bit(r[1], 5)) return 'sem';
-      if (!bit(r[1], 7)) return 'tampa';
-      return bit(r[1], 1) ? 'pouco' : 'ok';
+    envia: [0x1d, 0xf8, 0x31],
+    volta: 5,
+    le([, b]) {
+      if (b === undefined) return null;
+      if (bit(b, 2) || bit(b, 5)) return 'sem';
+      if (!bit(b, 7)) return 'tampa';
+      return bit(b, 1) ? 'pouco' : 'ok';
     },
   },
   daruma: {
     nome: 'Daruma',
-    perguntas: [{ envia: [0x05], volta: 1 }, { envia: [0x1d, 0x05], volta: 1 }],
+    envia: [0x05, 0x1d, 0x05], // ENQ e GS ENQ
+    volta: 2,
     le([a, b]) {
-      if (!a?.length) return null;
-      if (bit(a[0], 5) || (b?.length && bit(b[0], 1))) return 'sem';
-      if (bit(a[0], 7)) return 'tampa';
-      return b?.length && bit(b[0], 0) ? 'pouco' : 'ok';
+      if (a === undefined) return null;
+      if (bit(a, 5) || bit(b, 1)) return 'sem';
+      if (bit(a, 7)) return 'tampa';
+      return bit(b, 0) ? 'pouco' : 'ok';
     },
   },
   elgin: {
     nome: 'Elgin',
-    perguntas: [{ envia: [0x05], volta: 1 }],
-    le([r]) {
-      if (!r?.length) return null;
-      if (bit(r[0], 1)) return 'sem';
-      if (!bit(r[0], 3)) return 'tampa';
-      return bit(r[0], 4) ? 'pouco' : 'ok';
+    envia: [0x05],
+    volta: 1,
+    le([a]) {
+      if (a === undefined) return null;
+      if (bit(a, 1)) return 'sem';
+      if (!bit(a, 3)) return 'tampa';
+      return bit(a, 4) ? 'pouco' : 'ok';
     },
   },
 };
@@ -86,29 +91,27 @@ function canalDe({ porta, host, numero } = {}) {
 }
 
 // ── Perguntar ──────────────────────────────────────────────────────
-// O PowerShell devolve texto: voltas separadas por ";", respostas por "|", bytes em hexa por "-".
-// "12|12;72|32" = duas voltas de duas perguntas. Resposta vazia = não respondeu.
-const lerSaida = (texto) => String(texto || '').trim().split(';').filter((v) => v !== '')
-  .map((volta) => volta.split('|').map((r) => (r ? r.split('-').map((h) => parseInt(h, 16)) : [])));
+// Cada volta manda a pergunta e junta as respostas até completar ou estourar o tempo. O PowerShell devolve texto:
+// voltas separadas por ";", bytes em hexa por "-" ("12-12;72-32"). Volta sem resposta não aparece.
+const lerSaida = (texto) => String(texto || '').trim().split(';').filter(Boolean)
+  .map((volta) => volta.split('-').map((h) => parseInt(h, 16)));
 
-const psBytes = (lista) => `[byte[]]@(${lista.join(',')})`;
-const psPerguntas = (perguntas) => `@(${perguntas.map((q) => `@{e=${psBytes(q.envia)};n=${q.volta}}`).join(',')})`;
-const psVoltas = (perguntas, vezes, intervaloMs, pergunta) => `$voltas = @(); for ($v = 0; $v -lt ${vezes}; $v++) { `
-  + `if ($v) { Start-Sleep -Milliseconds ${intervaloMs} }; $rs = @(); `
-  + `foreach ($q in ${psPerguntas(perguntas)}) { $r = @(); ${pergunta}; $rs += (($r | ForEach-Object { '{0:x2}' -f $_ }) -join '-') }; `
-  + "$voltas += ($rs -join '|') }; $voltas -join ';'";
+const psVoltas = ({ envia, volta }, vezes, intervaloMs, pergunta) => `$q = [byte[]]@(${envia.join(',')}); $n = ${volta}; $voltas = @(); `
+  + `for ($v = 0; $v -lt ${vezes}; $v++) { if ($v) { Start-Sleep -Milliseconds ${intervaloMs} }; $r = @(); ${pergunta}; `
+  + "$voltas += (($r | ForEach-Object { '{0:x2}' -f $_ }) -join '-') }; $voltas -join ';'";
 
-function scriptSerial(porta, perguntas, vezes, intervaloMs) {
+function scriptSerial(porta, lingua, vezes, intervaloMs) {
   return `$s = New-Object IO.Ports.SerialPort ${psTexto(porta)}, 9600, 'None', 8, 'One'; `
-    + `$s.ReadTimeout = ${ESPERA_MS}; $s.WriteTimeout = ${ESPERA_MS}; $s.DtrEnable = $true; $s.RtsEnable = $true; $s.Open(); try { `
-    + psVoltas(perguntas, vezes, intervaloMs, '$s.DiscardInBuffer(); try { $s.Write($q.e, 0, $q.e.Length); '
-      + 'for ($i = 0; $i -lt $q.n; $i++) { $r += $s.ReadByte() } } catch { }')
+    + `$s.ReadTimeout = ${ESPERA_MS}; $s.WriteTimeout = ${ESPERA_MS}; $s.DtrEnable = $true; $s.RtsEnable = $true; `
+    // "acesso negado" = o Windows ainda está fechando a porta do cupom que acabou de sair
+    + 'for ($t = 0; ; $t++) { try { $s.Open(); break } catch [UnauthorizedAccessException] { if ($t -ge 6) { throw }; Start-Sleep -Milliseconds 300 } }; try { '
+    + psVoltas(lingua, vezes, intervaloMs, 'try { $s.DiscardInBuffer(); $s.Write($q, 0, $q.Length); while ($r.Count -lt $n) { $r += $s.ReadByte() } } catch { }')
     + ' } finally { $s.Close() }';
 }
 
 // O caminho do dispositivo (\\?\USB#VID…) de cada porta USBnnn está no registro. Impressora trocada de entrada deixa
 // o caminho antigo lá: usa o primeiro que abrir.
-function scriptUsb(porta, perguntas, vezes, intervaloMs) {
+function scriptUsb(porta, lingua, vezes, intervaloMs) {
   return "Add-Type -Name K -Namespace JV -MemberDefinition '[DllImport(\"kernel32.dll\", SetLastError=true, CharSet=CharSet.Unicode)] "
     + "public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);'; "
     + "$base = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceClasses\\{28d78fad-5a12-11d1-ae5b-0000f803a8c2}'; $h = $null; "
@@ -117,15 +120,19 @@ function scriptUsb(porta, perguntas, vezes, intervaloMs) {
     + `if ($d -and ('{0}{1:000}' -f $d.'Base Name', $d.'Port Number') -eq ${psTexto(porta)}) { `
     + "$t = [JV.K]::CreateFile('\\\\?\\' + $k.PSChildName.Substring(4), 3221225472, 3, [IntPtr]::Zero, 3, 1073741824, [IntPtr]::Zero); "
     + 'if (-not $t.IsInvalid) { $h = $t; break } } }; '
-    + "if (-not $h) { throw 'porta USB nao abriu' }; $s = New-Object IO.FileStream($h, [IO.FileAccess]::ReadWrite, 1, $true); $mudo = $false; try { "
-    // leitura que não voltou fica pendente e comeria a próxima resposta: não respondeu uma vez, não pergunta mais
-    + psVoltas(perguntas, vezes, intervaloMs, `if (-not $mudo) { try { if (-not $s.WriteAsync($q.e, 0, $q.e.Length).Wait(${ESPERA_MS})) { throw 'parada' }; `
-      + `$b = New-Object byte[] 64; $l = $s.ReadAsync($b, 0, 64); if ($l.Wait(${ESPERA_MS}) -and $l.Result) { $r = @($b[0..([Math]::Min($l.Result, $q.n) - 1)]) } else { $mudo = $true } } catch { $mudo = $true } }`)
+    + "if (-not $h) { throw 'porta USB nao abriu' }; $s = New-Object IO.FileStream($h, [IO.FileAccess]::ReadWrite, 1, $true); $l = $null; $cheia = $false; try { "
+    // $cheia = ela não aceitou nem a pergunta (parou com a memória cheia). A leitura que não voltou ($l) fica valendo
+    // para a volta seguinte: a resposta atrasada é tão boa quanto a nova.
+    + psVoltas(lingua, vezes, intervaloMs, `try { if (-not $cheia) { $cheia = -not $s.WriteAsync($q, 0, $q.Length).Wait(${ESPERA_MS}) }; `
+      + `$fim = [DateTime]::UtcNow.AddMilliseconds(${ESPERA_MS}); while ($r.Count -lt $n -and -not $cheia) { `
+      + '$ms = [int]($fim - [DateTime]::UtcNow).TotalMilliseconds; if ($ms -le 0) { break }; '
+      + 'if (-not $l) { $b = New-Object byte[] 64; $l = $s.ReadAsync($b, 0, 64) }; if (-not $l.Wait($ms)) { break }; '
+      + 'if ($l.Result) { $r += $b[0..($l.Result - 1)] } else { Start-Sleep -Milliseconds 30 }; $l = $null } } catch { $l = $null }')
     + ' } finally { $h.Close() }';
 }
 
 /** Impressora de rede: a mesma conversa num socket, sem PowerShell. Rejeita se não conectar. */
-function perguntarRede({ host, porta }, perguntas, vezes, intervaloMs) {
+function perguntarRede({ host, porta }, { envia, volta }, vezes, intervaloMs) {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port: porta });
     let chegou = [];
@@ -137,17 +144,13 @@ function perguntarRede({ host, porta }, perguntas, vezes, intervaloMs) {
       const voltas = [];
       for (let v = 0; v < vezes; v += 1) {
         if (v) await new Promise((r) => setTimeout(r, intervaloMs));
-        const respostas = [];
-        for (const q of perguntas) {
-          chegou = [];
-          s.write(Buffer.from(q.envia));
-          await new Promise((r) => {
-            const limite = setTimeout(r, ESPERA_MS);
-            avisar = () => { if (chegou.length >= q.volta) { clearTimeout(limite); r(); } };
-          });
-          respostas.push(chegou.slice(0, q.volta));
-        }
-        voltas.push(respostas);
+        chegou = [];
+        s.write(Buffer.from(envia));
+        await new Promise((r) => {
+          const limite = setTimeout(r, ESPERA_MS);
+          avisar = () => { if (chegou.length >= volta) { clearTimeout(limite); r(); } };
+        });
+        voltas.push(chegou);
       }
       s.end();
       resolve(voltas);
@@ -155,16 +158,18 @@ function perguntarRede({ host, porta }, perguntas, vezes, intervaloMs) {
   });
 }
 
-async function perguntar(canal, lingua, { vezes = 1, intervaloMs = 500, runPs = runPowerShell } = {}) {
-  const { perguntas, le } = LINGUAS[lingua];
+/** Uma leitura por volta ([] = ficou calada). Rejeita quando nem dá para falar com ela (porta não abre, sem rede). */
+async function perguntar(canal, lingua, { vezes = 1, intervaloMs = 800, runPs = runPowerShell } = {}) {
+  const l = LINGUAS[lingua];
   let voltas;
-  if (canal.tipo === 'rede') voltas = await perguntarRede(canal, perguntas, vezes, intervaloMs);
+  if (canal.tipo === 'rede') voltas = await perguntarRede(canal, l, vezes, intervaloMs);
   else {
-    const script = (canal.tipo === 'serial' ? scriptSerial : scriptUsb)(canal.porta, perguntas, vezes, intervaloMs);
-    voltas = lerSaida(await runPs(script, 6000 + vezes * (intervaloMs + perguntas.length * ESPERA_MS)));
+    const script = (canal.tipo === 'serial' ? scriptSerial : scriptUsb)(canal.porta, l, vezes, intervaloMs);
+    voltas = lerSaida(await runPs(script, 9000 + vezes * (intervaloMs + 2 * ESPERA_MS)));
   }
-  return voltas.map(le);
+  return voltas.map((v) => l.le(v.slice(0, l.volta))).filter(Boolean);
 }
+const pior = (leituras) => ['sem', 'tampa', 'pouco', 'ok'].find((p) => leituras.includes(p)) || null;
 
 // ── Uma conversa por vez ───────────────────────────────────────────
 // A porta serial só abre para um: ler enquanto o Windows imprime derrubaria o cupom. A impressão e a leitura
@@ -187,47 +192,94 @@ const sabidas = () => store.get(CHAVE) || {};
 const saber = (impressora) => sabidas()[impressora] || null;
 const guardar = (impressora, dado) => store.set(CHAVE, { ...sabidas(), [impressora]: { ...dado, em: new Date().toISOString() } });
 
-const scriptPorta = (impressora) => `$p = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq ${psTexto(impressora)} } | Select-Object -First 1; `
-  + '$t = $null; if ($p) { $t = Get-PrinterPort -Name $p.PortName -ErrorAction SilentlyContinue }; '
-  + '@{ porta = $p.PortName; host = $t.PrinterHostAddress; numero = $t.PortNumber } | ConvertTo-Json -Compress';
+const temPapel = (papel) => papel === 'ok' || papel === 'pouco';
 
-/** Descobre o caminho e a língua (na abertura, na troca de impressora e no teste da tela). Nunca lança. */
-async function descobrir(impressora, { runPs = runPowerShell, windows = os.platform() === 'win32' } = {}) {
+/** Já a vimos dizer que tem papel? E que falta? Só decide quem já disse que tem (a que vive dizendo "sem papel" não trava a loja). */
+function aprender(impressora, papel) {
+  const s = saber(impressora);
+  if (!s?.lingua || !papel) return;
+  const viuPapel = Boolean(s.viuPapel || temPapel(papel));
+  const viuFalta = Boolean(s.viuFalta || (LINGUAS[s.lingua].certa && !temPapel(papel)));
+  if (viuPapel !== Boolean(s.viuPapel) || viuFalta !== Boolean(s.viuFalta)) guardar(impressora, { ...s, viuPapel, viuFalta });
+}
+
+const scriptPorta = (impressora) => `$n = ${psTexto(impressora)}; $p = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $n } | Select-Object -First 1; `
+  + '$t = $null; if ($p) { $t = Get-PrinterPort -Name $p.PortName -ErrorAction SilentlyContinue }; '
+  + '$mm = 0; try { Add-Type -AssemblyName System.Drawing; $g = New-Object Drawing.Printing.PrinterSettings; $g.PrinterName = $n; '
+  + '$mm = [int]($g.DefaultPageSettings.PaperSize.Width * 0.254) } catch { }; '
+  + '@{ porta = $p.PortName; host = $t.PrinterHostAddress; numero = $t.PortNumber; largura = $mm } | ConvertTo-Json -Compress';
+
+/**
+ * Descobre o caminho e a língua (na abertura, na troca de impressora e no teste da tela). Nunca lança.
+ * A pergunta vai crua para a impressora: numa de escritório poderia virar uma folha com lixo. Por isso, sozinho, só
+ * pergunta para impressora de cupom; `forcar` é o teste da tela, com a pessoa na frente dela.
+ */
+async function descobrir(impressora, { forcar = false, runPs = runPowerShell, windows = os.platform() === 'win32' } = {}) {
   const antes = saber(impressora);
   let canal = null;
   let papel = null;
   let lingua = null;
-  let motivo = null;
+  let motivo = null; // em português: aparece na tela
+  let erro = null; // o que o PowerShell disse, para o log
   try {
     if (!windows && runPs === runPowerShell) throw new Error('só no Windows');
-    canal = canalDe(JSON.parse(String(await runPs(scriptPorta(impressora), 15000)).replace(/^\uFEFF/, '').trim() || '{}'));
+    const dados = JSON.parse(String(await runPs(scriptPorta(impressora), 15000)).replace(/^\uFEFF/, '').trim() || '{}');
+    canal = canalDe(dados);
     if (!canal) throw new Error('ligada de um jeito que não deixa perguntar (compartilhada ou programa da marca)');
+    const deCupom = Number(store.get('printer_paper_mm')) > 0 || (dados.largura > 0 && dados.largura <= LARGURA_CUPOM_MM);
+    if (!forcar && !deCupom && !antes?.lingua) throw new Error('não parece impressora de cupom: só pergunta pelo teste da tela Papel');
     for (const l of linguasDe(impressora)) {
-      try { [papel] = await exclusivo(() => perguntar(canal, l, { runPs })); } catch (e) { motivo = e?.message || String(e); }
-      if (papel) { lingua = l; motivo = null; break; }
+      try { papel = pior(await exclusivo(() => perguntar(canal, l, { runPs }))); } catch (e) {
+        motivo = `não deu para falar com ela por ${canal.host || canal.porta} (desligada ou com o cabo solto?)`;
+        erro = String(e?.message || e).split('\n').slice(-4).join(' ').trim().slice(-300);
+      }
+      if (papel) { lingua = l; motivo = null; erro = null; break; }
     }
   } catch (e) { motivo = e?.message || String(e); }
-  // desligada na abertura (ou PowerShell frio): não esquece o que já sabia dela
-  if (!lingua && antes?.lingua && (!canal || JSON.stringify(canal) === JSON.stringify(antes.canal))) {
-    info('Sensor de papel: não respondeu agora; vale o que já se sabia', { metadata: { impressora, motivo } });
+  const mesma = antes?.lingua && (!canal || JSON.stringify(canal) === JSON.stringify(antes.canal));
+  if (!lingua && mesma) { // desligada na abertura (ou PowerShell frio): não esquece o que já sabia dela
+    info('Sensor de papel: não respondeu agora; vale o que já se sabia', { metadata: { impressora, motivo, erro } });
     return { papel: null, canal: antes.canal, lingua: antes.lingua, motivo };
   }
-  const mesma = antes?.lingua === lingua && antes?.canal?.tipo === canal?.tipo;
-  guardar(impressora, { canal, lingua, provado: Boolean(lingua && mesma && antes?.provado), reprovado: Boolean(lingua && mesma && antes?.reprovado) });
-  info('Sensor de papel: resposta da impressora', { metadata: { impressora, canal, lingua, papel, motivo } });
+  guardar(impressora, { ...(mesma && antes.lingua === lingua ? antes : {}), canal, lingua });
+  aprender(impressora, papel);
+  info('Sensor de papel: resposta da impressora', { metadata: { impressora, canal, lingua, papel, motivo, erro } });
   return { papel, canal, lingua, motivo };
 }
 
-/** Só decide (segurar, reimprimir) quem tem resposta com assinatura própria ou já provou no teste sem papel. */
-const confiavel = (impressora) => {
+/** Decide (segurar, reimprimir)? Só quem já disse que tem papel e tem assinatura própria ou passou no teste sem papel. */
+function confiavel(impressora) {
   const s = saber(impressora);
-  return Boolean(s?.lingua && !s.reprovado && (LINGUAS[s.lingua].certa || s.provado));
-};
+  return Boolean(s?.lingua && s.viuPapel && !s.desligado && (LINGUAS[s.lingua].certa || s.viuFalta));
+}
 
-/** Teste sem papel da tela: `passou` = ela acusou a falta. Reprovada, a resposta dela não decide mais nada. */
-function provar(impressora, passou) {
+/** 'provado' (já acusou falta de papel) | 'responde' | 'desligado' | 'nao_responde' — para as telas. */
+function situacao(impressora) {
   const s = saber(impressora);
-  if (s?.lingua) guardar(impressora, { ...s, provado: passou, reprovado: !passou });
+  if (!s?.lingua) return 'nao_responde';
+  if (s.desligado) return 'desligado';
+  return s.viuPapel && s.viuFalta ? 'provado' : 'responde';
+}
+
+/** A loja liga e desliga o sensor na tela Papel. */
+function usar(impressora, sim) {
+  const s = saber(impressora);
+  if (s) guardar(impressora, { ...s, desligado: !sim });
+}
+
+/**
+ * Teste sem papel da tela: aprende como ela conta a falta. 'sem' | 'tampa' = acusa; 'calada' = para de responder (e
+ * passa a valer como falta); 'ok' | 'pouco' = não percebe, e deixa de decidir; null = nem deu para falar com ela.
+ */
+async function provarSemPapel(impressora, { runPs } = {}) {
+  const s = saber(impressora);
+  if (!s?.lingua || !s.viuPapel) return null;
+  let leituras;
+  try { leituras = await exclusivo(() => perguntar(s.canal, s.lingua, { vezes: 2, runPs })); } catch (_e) { return null; }
+  const papel = pior(leituras) || 'calada';
+  const percebeu = !temPapel(papel);
+  guardar(impressora, { ...s, viuFalta: percebeu, calada: papel === 'calada', desligado: !percebeu });
+  return papel;
 }
 
 /**
@@ -237,12 +289,16 @@ function provar(impressora, passou) {
 async function ler(impressora, { vezes = 1, runPs } = {}) {
   const s = saber(impressora);
   if (!s?.lingua || !s.canal) return null;
+  let leituras;
   try {
-    const leituras = (await exclusivo(() => perguntar(s.canal, s.lingua, { vezes, runPs }))).filter(Boolean);
-    return ['sem', 'tampa', 'pouco', 'ok'].find((p) => leituras.includes(p)) || null;
-  } catch (_e) {
-    return null;
-  }
+    // a que fica calada sem papel também cala enquanto imprime: insiste antes de concluir
+    leituras = await exclusivo(() => perguntar(s.canal, s.lingua, { vezes: s.calada ? Math.max(vezes, 4) : vezes, runPs }));
+  } catch (_e) { return null; }
+  const papel = pior(leituras);
+  aprender(impressora, papel);
+  return papel || (s.calada ? 'sem' : null);
 }
 
-module.exports = { descobrir, ler, confiavel, provar, saber, pegar, LINGUAS, linguasDe, canalDe, lerSaida, perguntar, scriptSerial, scriptUsb };
+module.exports = {
+  descobrir, ler, confiavel, situacao, usar, provarSemPapel, saber, pegar, LINGUAS, linguasDe, canalDe, lerSaida, perguntar, scriptSerial, scriptUsb,
+};

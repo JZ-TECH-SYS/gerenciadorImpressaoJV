@@ -117,6 +117,9 @@ function avisarFaltaDePapel(estado) {
   campainha = setInterval(() => shell.beep(), 4000);
 }
 
+// a virada para "pouco papel", uma vez por bobina
+const avisarPoucoPapel = () => toast('O papel da impressora esta acabando. Deixe outra bobina por perto.');
+
 function papelVoltou() {
   silenciarPapel();
   getAppWindow()?.setAlwaysOnTop(false);
@@ -373,7 +376,7 @@ if (!hasSingleInstanceLock) {
     }
 
     // v5.1: descobre como a impressora responde e retoma o que ficou guardado por falta de papel.
-    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
+    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou, aoAcabar: avisarPoucoPapel }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
     // v4.1: heartbeat da impressao para a API (a cada 60 s, mesmo pausada).
     try { startPrintHeartbeat(); } catch (e) { warn('Falha ao iniciar heartbeat da impressao', { metadata: { error: e?.message || e } }); }
     // v4.2: vias travadas na fila do Windows (inclusive as de antes de abrir) vigiadas ate sair.
@@ -461,7 +464,7 @@ if (!hasSingleInstanceLock) {
 
   // ── papel (v5.1) ──
   ipcMain.handle('papel:testar', (_e, cenario) => testarPapel(cenario));
-  ipcMain.handle('papel:perguntar', () => guardaPapel.ler(String(store.get('printer') || '')));
+  ipcMain.handle('papel:usar', (_e, sim) => sensorPapel.usar(String(store.get('printer') || ''), sim === true));
   ipcMain.handle('papel:imprimirAssimMesmo', () => guardaPapel.imprimirAssimMesmo());
   ipcMain.handle('papel:silenciar', () => silenciarPapel());
 
@@ -482,12 +485,13 @@ if (!hasSingleInstanceLock) {
       <hr>
       <p>Se voce esta lendo isto,<br>a impressao esta funcionando.</p>
     </div>`;
+    const soltarVez = await sensorPapel.pegar(); // v5.1: ninguém pergunta do papel enquanto imprime
     try {
       const resultado = await imprimirHTML({ msg: html, printerName, paperWidthMm: Number(store.get('printer_paper_mm')) || null });
       return { status: 'success', message: `Teste enviado (job ${resultado.jobId}).` };
     } catch (err) {
       return { status: 'error', message: `Falha no teste: ${err?.message || err}` };
-    }
+    } finally { soltarVez(); }
   });
 
   ipcMain.handle('app:checkUpdates', async () => {
@@ -543,7 +547,7 @@ if (!hasSingleInstanceLock) {
       if (pr?.ultimaImpressaoEm) add('Ultima impressao', `${pr.ultimaImpressaoEm} (ticket ${pr.ultimoTicketRef ?? '?'})`);
       if (pr?.ultimoErroImpressao) add('Ultimo erro de impressao', `${pr.ultimoErroImpressao.erro} (${pr.ultimoErroImpressao.em})`);
       const pa = guardaPapel.estado();
-      add('Sensor de papel', pa.lingua ? `${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel ? 'em uso' : 'falta o teste sem papel'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
+      add('Sensor de papel', pa.lingua ? `${pa.sensor} / ${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel ? 'em uso' : 'fora de uso'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
       if (pa.esperando) add('Cupons esperando papel', String(pa.esperando));
       const up = getUpdaterStatus();
       add('Update do app', `${up?.phase || 'idle'}${up?.percent ? ` ${up.percent}%` : ''}${up?.detail ? ` ${up.detail}` : ''}`);
