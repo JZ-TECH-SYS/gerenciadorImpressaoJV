@@ -35,7 +35,7 @@ test('acabou no meio: não é impresso, segura a fila, avisa e sai de novo com 2
   const log = api(fila);
   hooks.durante = async (o) => { if (o.msg.includes('Pedido 2') && !o.msg.includes('2ª VIA')) papel.estado = 'sem'; };
   startWatcher();
-  await espera(() => log.resultados.length >= 2, 12000);
+  await espera(() => log.resultados.length >= 2);
   assert.deepEqual([log.resultados[0].idprint, log.resultados[0].status, log.resultados[0].confirmacao], [1, 'impresso', 'sensor_papel'], 'com papel: a impressora confirma');
   assert.deepEqual([log.resultados[1].idprint, log.resultados[1].status, log.resultados[1].etapa], [2, 'erro', 'spooler'], 'cortado não é impresso e a API não reentrega');
   assert.match(log.resultados[1].erro, /acabou o papel no meio/);
@@ -50,7 +50,7 @@ test('acabou no meio: não é impresso, segura a fila, avisa e sai de novo com 2
   assert.deepEqual([log.sinais.at(-1).pausada, log.sinais.at(-1).sem_papel], [true, null], 'pausada pela loja: não é falta de papel que segura');
 
   papel.estado = 'ok';
-  await espera(() => log.resultados.some((r) => r.idprint === 3), 20000);
+  await espera(() => log.resultados.some((r) => r.idprint === 3));
   assert.deepEqual(saiu(), ['Pedido 1', 'Pedido 2', 'Pedido 2 2ª VIA', 'Pedido 3'], 'a 2ª via sai antes dos que esperavam');
   assert.ok(impressos[2].msg.includes('<title>jv-2-1-2via</title>'), 'nome próprio na fila do Windows');
   await espera(() => log.resultados.some((r) => r.idprint === 2 && r.tardio));
@@ -67,20 +67,20 @@ test('acabou no meio: não é impresso, segura a fila, avisa e sai de novo com 2
   await espera(() => log2.normais().length === 1);
   assert.deepEqual([log2.normais()[0].status, impressos.length], ['erro', 0]);
   papel.estado = 'pouco'; // bobina no fim ainda imprime, e avisa uma vez só
-  await espera(() => !guarda.segurando(), 15000);
+  await espera(() => !guarda.segurando());
   assert.deepEqual([saiu(), avisos], [['Pedido 10'], ['faltou sem', 'voltou', 'faltou sem', 'acabando', 'voltou']]);
 
   // loja que ainda não fez o teste sem papel: tudo como na 5.0, nem com a impressora dizendo que acabou, e sem perguntar nada
   conhecida({ viuFalta: false }); Object.assign(papel, { estado: 'sem', perguntas: 0 }); impressos.length = 0;
   const log3 = api([pedido(11), pedido(12), pedido(13)]);
-  await espera(() => log3.normais().length === 3, 40000); // cada cupom abre um PowerShell de verdade, onde houver
+  await espera(() => log3.normais().length === 3);
   assert.deepEqual(log3.normais().map((r) => [r.status, r.confirmacao]), Array(3).fill(['impresso', 'indisponivel']));
   assert.deepEqual([saiu(), guarda.segurando(), papel.perguntas, avisos.length], [['Pedido 11', 'Pedido 12', 'Pedido 13'], false, 0, 5]);
 
   // impressora que não responde: tudo como antes (nunca segura)
   papel.muda = true; dados.sensor_papel = { [IMP]: { canal: null, lingua: null, em: new Date().toISOString() } }; impressos.length = 0;
   const log4 = api([pedido(20), pedido(21)]);
-  await espera(() => log4.normais().length === 2, 40000);
+  await espera(() => log4.normais().length === 2);
   assert.deepEqual([log4.normais().map((r) => [r.status, r.confirmacao]), saiu(), guarda.segurando()], [[['impresso', 'indisponivel'], ['impresso', 'indisponivel']], ['Pedido 20', 'Pedido 21'], false]);
   stopWatcher(); await dorme(700);
 });
@@ -92,7 +92,7 @@ test('o laço que caiu por um erro volta com pausar e retomar, como na 5.0', asy
   await assert.rejects(startWatcher(), /nem o log grava/);
   quebrado.mock.restore();
   stopWatcher(); startWatcher();
-  await espera(() => log.normais().length === 1, 40000);
+  await espera(() => log.normais().length === 1);
   assert.deepEqual(saiu(), ['Pedido 30']);
   stopWatcher(); await dorme(700);
 });

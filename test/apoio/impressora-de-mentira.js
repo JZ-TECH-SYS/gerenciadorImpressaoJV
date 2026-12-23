@@ -43,6 +43,7 @@ const zerar = () => {
   conhecida(); Object.assign(dados, { printer: IMP, cupons_sem_papel: [], impressao_tardios: [], impressao_pausadaPeloUsuario: false });
 };
 const dorme = (ms) => new Promise((r) => { setTimeout(r, ms); });
-const espera = async (cond, ms = 9000) => { const ate = Date.now() + ms; while (!cond()) { if (Date.now() > ate) throw new Error(`não aconteceu em ${ms} ms: ${cond}`); await dorme(40); } };
+// folgado: no WSL cada rastreio abre o PowerShell de verdade, e com a máquina cheia isso leva segundos
+const espera = async (cond, ms = 40000) => { const ate = Date.now() + ms; while (!cond()) { if (Date.now() > ate) throw new Error(`não aconteceu em ${ms} ms: ${cond}`); await dorme(40); } };
 
 module.exports = { IMP, dados, impressos, hooks, papel, servidor, canal, abrir, conhecida, zerar, dorme, espera };
