@@ -100,9 +100,10 @@ a porta, a língua e o que ela respondeu.
 
 ## Loja simulada
 
-Antes de sair, a 5.1.0 passou por 200 noites simuladas (6 mil pedidos): o gerenciador de verdade contra uma impressora,
-um Windows e uma API de mentira, com bobina acabando, tampa, tomada, ruído, programa caindo e pausa no meio. Nenhum
-pedido foi dado como impresso sem ter saído. O roteiro fica no laboratório do ClickExpress
+Antes de sair, a 5.1.0 passou por 226 noites simuladas (6.780 pedidos, 315 cupons cortados): o gerenciador de verdade
+contra uma impressora, um Windows e uma API de mentira, com bobina acabando, tampa, tomada, ruído, programa caindo e
+pausa no meio. Com o sensor funcionando, nenhum pedido foi dado como impresso sem ter saído. Com um sensor que mente, o
+gerenciador o ignora e volta a ser como na 5.0. O roteiro fica no laboratório do ClickExpress
 (`~/.local/share/clickexpress-laboratorio/impressao/loja-simulada/`, com LEIA-ME).
 
 ## Publicar
