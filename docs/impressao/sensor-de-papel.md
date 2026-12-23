@@ -23,12 +23,13 @@ Na Capucho a bobina acabou no meio de um cupom. Ele e os seguintes foram dados c
    meio, **não conta como impresso**. Falta dita uma vez só pode ser ruído da porta: pergunta outra vez antes de acreditar.
 3. Avisar alto: bipe a cada 4 s (por até 30 min), janela por cima sem roubar o teclado, faixa vermelha na tela Pedidos do ClickExpress.
 4. Papel de volta: o cupom cortado sai de novo, inteiro, com **2ª VIA** no topo; depois saem os que esperavam.
-5. A impressora que já provou que responde (`provado`, abaixo) e **cala** vale como sem papel: está desligada, sem cabo
-   ou de tampa aberta. Antes de acreditar, o gerenciador insiste por 30 s e relê a porta no Windows. Se quem não
-   responde é o Windows, não conclui nada e segue como na 5.0.
+5. **Proposta de 23/12/2026, falta o OK do João:** a impressora que já provou que responde (`provado`, abaixo) e **cala**
+   vale como sem papel, com 2ª VIA e tudo: está desligada, sem cabo ou de tampa aberta. Antes de acreditar, o
+   gerenciador insiste por 30 s e relê a porta no Windows. Se quem não responde é o Windows, não conclui nada e segue
+   como na 5.0.
 
-Os itens 4 e 5 são a única exceção à regra de 25/11/2026 (o gerenciador nunca reimprime sozinho): aqui o cupom repetido e
-marcado custa menos que o pedido perdido.
+Os itens 4 (aprovado) e 5 (proposto) são a única exceção à regra de 25/11/2026 (o gerenciador nunca reimprime sozinho):
+aqui o cupom repetido e marcado custa menos que o pedido perdido.
 
 ## Quem decide é só a impressora que provou que sabe
 
