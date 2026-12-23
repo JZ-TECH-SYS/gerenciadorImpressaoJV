@@ -9,12 +9,17 @@ const path = require('path');
 let win = null;
 
 /**
- * @param {string} [tab] aba inicial: inicio | impressao | config | ajuda
+ * @param {string} [tab] aba inicial: inicio | impressao | papel | config | ajuda
+ * @param {{ semFoco?: boolean }} [opcoes] semFoco: aparece por cima sem roubar o teclado de quem está no caixa
  */
-function createAppWindow(tab = '') {
+function createAppWindow(tab = '', { semFoco = false } = {}) {
     if (win && !win.isDestroyed()) {
-        win.show();
-        win.focus();
+        if (semFoco) {
+            win.showInactive();
+        } else {
+            win.show();
+            win.focus();
+        }
         if (tab) {
             win.webContents.send('app:goto-tab', tab);
         }
@@ -28,6 +33,7 @@ function createAppWindow(tab = '') {
         minHeight: 600,
         autoHideMenuBar: true,
         backgroundColor: '#12181a',
+        show: !semFoco,
         webPreferences: {
             preload: path.join(__dirname, '../../src/loads/preload.js'),
             contextIsolation: true,
@@ -38,6 +44,7 @@ function createAppWindow(tab = '') {
 
     const query = tab ? { tab } : {};
     win.loadFile(path.join(__dirname, '../../assets/html/app.html'), { query });
+    if (semFoco) win.once('ready-to-show', () => win?.showInactive());
     win.on('closed', () => {
         win = null;
     });

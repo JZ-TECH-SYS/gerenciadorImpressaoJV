@@ -17,6 +17,7 @@
     <nav class="tabs" id="tabs">
       <button class="tab active" data-tab="inicio">Início</button>
       <button class="tab" data-tab="impressao">Impressão</button>
+      <button class="tab" data-tab="papel">Papel</button>
       <button class="tab" data-tab="config">Configurações</button>
       <button class="tab" data-tab="ajuda">Ajuda</button>
     </nav>
@@ -33,6 +34,7 @@
           <p id="sem-explicacao">Aguarde um instante.</p>
         </div>
         <button id="sem-acao" class="btn btn-primary btn-lg d-none"></button>
+        <button id="sem-silenciar" class="btn btn-outline-secondary d-none">Parar o som</button>
       </div>
 
       <div class="cards">
@@ -84,6 +86,46 @@
           <p class="muted" id="imp-resumo">—</p>
           <div id="imp-alerta" class="alerta d-none"></div>
           <p class="muted mt-2">O serviço consulta os pedidos a cada meio segundo e imprime na hora. Pausar aqui segura os tickets no sistema (nada se perde).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ PAPEL (v5.1): a impressora diz se tem papel ══ -->
+    <section class="pane" id="pane-papel">
+      <div class="duas-colunas">
+        <div class="bloco">
+          <h2>A impressora avisa quando acaba o papel?</h2>
+          <div class="papel-estado"><span class="dot" id="papel-dot"></span> <strong id="papel-agora">—</strong></div>
+          <p class="muted" id="papel-como">—</p>
+          <button id="btn-papel-perguntar" class="btn btn-outline-info">Perguntar agora</button>
+          <h2 class="mt-4">O que acontece quando acaba</h2>
+          <ul class="muted papel-lista">
+            <li>Os pedidos novos esperam no sistema. Nenhum se perde.</li>
+            <li>Este computador apita e mostra o aviso até trocar a bobina.</li>
+            <li>O cupom que saiu cortado sai de novo, inteiro, com <strong>2ª VIA</strong> no topo.</li>
+          </ul>
+        </div>
+        <div class="bloco">
+          <h2>Teste com a sua impressora</h2>
+          <p class="muted">Faça na ordem, com a loja parada. Leva 2 minutos.</p>
+          <div class="papel-teste" data-cenario="com_papel">
+            <div><strong>1. Com papel</strong><span class="muted">Deixe a bobina no lugar.</span></div>
+            <button class="btn btn-success">Testar</button><p class="papel-resultado"></p>
+          </div>
+          <div class="papel-teste" data-cenario="sem_papel">
+            <div><strong>2. Sem papel</strong><span class="muted">Tire a bobina, feche a tampa e clique.</span></div>
+            <button class="btn btn-success">Testar</button><p class="papel-resultado"></p>
+          </div>
+          <div class="papel-teste" data-cenario="acabar_no_meio">
+            <div><strong>3. Acabou no meio</strong><span class="muted">Coloque a bobina, clique e abra a tampa enquanto imprime.</span></div>
+            <button class="btn btn-success">Imprimir cupom comprido</button><p class="papel-resultado"></p>
+          </div>
+          <h2 class="mt-4">Simulação, sem mexer na bobina</h2>
+          <div class="papel-teste" data-cenario="simular">
+            <div><strong>Fingir que acabou</strong><span class="muted">Imprime um cupom curto e mostra o aviso, a fila esperando e a 2ª VIA.</span></div>
+            <button class="btn btn-outline-info">Simular</button><p class="papel-resultado"></p>
+          </div>
+          <button id="btn-papel-trocado" class="btn btn-primary d-none">Pronto, troquei o papel</button>
         </div>
       </div>
     </section>

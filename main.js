@@ -16,7 +16,8 @@ const {
   Notification,
   dialog,
   ipcMain,
-  crashReporter
+  crashReporter,
+  shell
 } = require('electron');
 
 // Estabilidade com drivers de impressora térmica (EPSON TM-T etc.):
@@ -55,12 +56,15 @@ const {
 const tokenDoComputador = require('./core/api/tokenDoComputador');
 const { limparMyZap } = require('./core/limparMyZap');
 const { openLogViewer } = require('./core/windows/logViewer');
-const { createAppWindow } = require('./core/windows/appWindow');
+const { createAppWindow, getAppWindow } = require('./core/windows/appWindow');
 const trayManager = require('./core/windows/tray');
 const { registerPrinterHandlers } = require('./core/ipc/printers');
 const { attachAutoUpdaterHandlers, checkForUpdates, getUpdaterStatus } = require('./core/updater');
 const { offerPerUserMigration, redirectToPerUserIfInstalled } = require('./core/migracaoInstalador');
 const imprimirHTML = require('./core/impressora/imprimirHtml');
+const sensorPapel = require('./core/impressora/sensorPapel');
+const guardaPapel = require('./core/impressora/guardaPapel');
+const { testar: testarPapel } = require('./core/impressora/testePapel');
 
 // v5.0: a tela Conectar (usuário e senha) mora na aba Configurações da janela única.
 const abrirConectar = () => createAppWindow('config');
@@ -96,6 +100,27 @@ function hasValidConfigImpressao() {
 
 function rebuildTrayMenu() {
   trayManager.rebuildMenu();
+}
+
+/* ── PAPEL (v5.1): acabou → janela por cima, aviso do Windows e apito até trocar a bobina ── */
+let campainha = null;
+function silenciarPapel() { clearInterval(campainha); campainha = null; }
+
+function avisarFaltaDePapel(estado) {
+  toast(estado.papel === 'tampa'
+    ? 'A tampa da impressora esta aberta. Os pedidos esperam e saem sozinhos.'
+    : 'Acabou o papel da impressora. Troque a bobina: os pedidos esperam e saem sozinhos.');
+  // por cima de tudo, sem roubar o teclado de quem está no caixa
+  createAppWindow('inicio', { semFoco: true }).setAlwaysOnTop(true);
+  silenciarPapel();
+  shell.beep();
+  campainha = setInterval(() => shell.beep(), 4000);
+}
+
+function papelVoltou() {
+  silenciarPapel();
+  getAppWindow()?.setAlwaysOnTop(false);
+  toast('Papel de volta: a impressao continua.');
 }
 
 /* ── IMPRESSÃO: liga/pausa (pausa PERSISTIDA — sobrevive a restart) ── */
@@ -347,6 +372,8 @@ if (!hasSingleInstanceLock) {
       info('Impressao pausada pelo usuario (persistido) — aguardando retomada manual');
     }
 
+    // v5.1: descobre como a impressora responde e retoma o que ficou guardado por falta de papel.
+    try { guardaPapel.iniciar({ aoFaltar: avisarFaltaDePapel, aoVoltar: papelVoltou }); } catch (e) { warn('Falha ao iniciar o sensor de papel', { metadata: { error: e?.message || e } }); }
     // v4.1: heartbeat da impressao para a API (a cada 60 s, mesmo pausada).
     try { startPrintHeartbeat(); } catch (e) { warn('Falha ao iniciar heartbeat da impressao', { metadata: { error: e?.message || e } }); }
     // v4.2: vias travadas na fila do Windows (inclusive as de antes de abrir) vigiadas ate sair.
@@ -368,6 +395,8 @@ if (!hasSingleInstanceLock) {
   app.on('window-all-closed', (e) => e.preventDefault());
 
   app.on('before-quit', () => {
+    silenciarPapel();
+    guardaPapel.parar(); // o que ficou guardado está gravado: sai na próxima abertura
     try { stopPrintWatcher(); } catch (_e) { /* melhor esforco */ }
     try { stopPrintHeartbeat(); } catch (_e) { /* melhor esforco */ }
     try { stopVigiaTardia(); } catch (_e) { /* melhor esforco */ }
@@ -399,7 +428,8 @@ if (!hasSingleInstanceLock) {
         impressora: String(store.get('printer') || ''),
         larguraPapelMm: Number(store.get('printer_paper_mm')) || null,
         configurada: hasValidConfigImpressao()
-      }
+      },
+      papel: guardaPapel.estado()
     };
   });
 
@@ -424,9 +454,16 @@ if (!hasSingleInstanceLock) {
     info('Impressora padrao definida pelo usuario', { metadata: { printer: nome } });
     if (nome) {
       startPrintingIfConfigured('printer_saved');
+      sensorPapel.descobrir(nome).catch(() => {}); // v5.1
     }
     return { status: 'success', printer: nome };
   });
+
+  // ── papel (v5.1) ──
+  ipcMain.handle('papel:testar', (_e, cenario) => testarPapel(cenario));
+  ipcMain.handle('papel:perguntar', () => guardaPapel.ler(String(store.get('printer') || '')));
+  ipcMain.handle('papel:imprimirAssimMesmo', () => guardaPapel.imprimirAssimMesmo());
+  ipcMain.handle('papel:silenciar', () => silenciarPapel());
 
   // Teste fisico de 1 clique — usa EXATAMENTE o mesmo caminho da producao
   // (imprimirHtml), na impressora padrao configurada.
@@ -477,7 +514,6 @@ if (!hasSingleInstanceLock) {
   ipcMain.handle('app:openLogsFolder', () => { abrirPastaLogs(); return { status: 'success' }; });
   ipcMain.handle('app:openAjudaArquivo', () => {
     try {
-      const { shell } = require('electron');
       const caminho = criarArquivoAjuda();
       if (caminho) shell.openPath(caminho);
       return { status: 'success' };
@@ -506,6 +542,9 @@ if (!hasSingleInstanceLock) {
       add('Impressoes hoje', String(pr?.impressoesHoje ?? 0));
       if (pr?.ultimaImpressaoEm) add('Ultima impressao', `${pr.ultimaImpressaoEm} (ticket ${pr.ultimoTicketRef ?? '?'})`);
       if (pr?.ultimoErroImpressao) add('Ultimo erro de impressao', `${pr.ultimoErroImpressao.erro} (${pr.ultimoErroImpressao.em})`);
+      const pa = guardaPapel.estado();
+      add('Sensor de papel', pa.lingua ? `${pa.canal.tipo} ${pa.canal.porta} / ${pa.lingua} / ${pa.confiavel ? 'em uso' : 'falta o teste sem papel'} / agora: ${pa.papel || '?'}` : 'a impressora nao responde');
+      if (pa.esperando) add('Cupons esperando papel', String(pa.esperando));
       const up = getUpdaterStatus();
       add('Update do app', `${up?.phase || 'idle'}${up?.percent ? ` ${up.percent}%` : ''}${up?.detail ? ` ${up.detail}` : ''}`);
     } catch (err) {

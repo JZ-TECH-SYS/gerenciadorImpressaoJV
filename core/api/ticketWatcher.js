@@ -2,6 +2,8 @@
 const consultarTickets = require('./consultarTickets');
 const imprimirHTML     = require('../impressora/imprimirHtml');
 const confirmacao      = require('../impressora/confirmacao');
+const sensorPapel      = require('../impressora/sensorPapel');
+const guardaPapel      = require('../impressora/guardaPapel');
 const Store            = require('electron-store');
 const { info, warn, error, debug } = require('../utils/printerLogger');
 
@@ -98,6 +100,8 @@ async function startWatcher() {
   });
 
   while (ativo) {
+    // v5.1: sem papel não busca pedido: eles esperam no sistema, em vez de sair cortados
+    if (guardaPapel.segurando()) { await delay(1000); continue; }
     ocupado = true;
     try {
       const { tickets, idprint, confirmar, cmd } = await consultarTickets();
@@ -122,6 +126,7 @@ async function startWatcher() {
         let printerName = null;
         let documento = null;
         let via = null; // destino desta via (só vai para a API com `reportar`)
+        let soltarVez = () => {}; // v5.1: ninguém pergunta à impressora enquanto ela imprime
         try {
           // Cada item agora é { texto: "...", impressora: "nome" ou null }
           const textoParaImprimir = item.texto || item; // Compatibilidade com formato antigo
@@ -205,7 +210,15 @@ async function startWatcher() {
           // Windows + confirmar: o <title> vira o nome do trabalho na fila.
           documento = reportar && process.platform === 'win32' ? `jv-${idprint}-${indice + 1}` : null;
           const msg = documento ? confirmacao.injetarTitulo(textoParaImprimir, documento) : textoParaImprimir;
-          const resultado = await imprimirHTML({ msg, printerName, paperWidthMm: Number(store.get('printer_paper_mm')) || null });
+          const largura = Number(store.get('printer_paper_mm')) || null;
+          const cupom = { idprint: reportar ? idprint : null, documento, impressora: printerName, html: msg, largura };
+          if (guardaPapel.segurando() || !(await guardaPapel.temPapel(printerName))) {
+            guardaPapel.guardar({ ...cupom, cortado: false });
+            via = { resultado: 'erro', etapa: 'papel', erro: 'impressora sem papel: sai sozinho quando trocar a bobina' };
+            continue;
+          }
+          soltarVez = await sensorPapel.pegar();
+          const resultado = await imprimirHTML({ msg, printerName, paperWidthMm: largura });
           // Chegou ao spooler/CUPS: daqui em diante nunca é "antes_spooler"
           // (reentregar duplicaria o papel).
           via = { resultado: 'impresso', confirmacao: 'indisponivel' };
@@ -224,6 +237,12 @@ async function startWatcher() {
           if (documento) {
             // Windows + confirmar: rastreio da fila (limitado a ~12 s; nunca lança).
             via = await confirmacao.rastrearJob({ impressora: printerName, documento });
+            soltarVez();
+            const inteiro = await guardaPapel.saiuInteiro(printerName);
+            if (inteiro === false) {
+              guardaPapel.guardar({ ...cupom, cortado: true });
+              via = { ...via, resultado: 'erro', etapa: 'papel', confirmacao: null, erro: 'acabou o papel no meio do cupom: sai de novo com 2ª VIA' };
+            } else if (inteiro && via.resultado === 'impresso') via.confirmacao = 'sensor_papel';
             info('Resultado da via na fila', { metadata: { idprint, documento, impressora: printerName, ...via } });
             if (via.resultado === 'erro') {
               ultimoErroImpressao = { em: new Date().toISOString(), erro: via.erro, ticket: ticketRef };
@@ -252,6 +271,7 @@ async function startWatcher() {
             if (via.resultado === 'erro') confirmacao.registrarErro(via.erro, idprint);
           }
         } finally {
+          soltarVez();
           if (via) detalhe.push(novaVia(printerName, documento, inicio, via));
         }
       }

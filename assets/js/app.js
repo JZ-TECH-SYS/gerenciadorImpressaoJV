@@ -78,6 +78,19 @@ function avaliar() {
       acao: { label: 'Escolher impressora', fn: () => irParaAba('impressao') }
     };
   }
+  const papel = o.papel || {};
+  if (papel.segurando) {
+    const n = papel.esperando;
+    return {
+      nivel: 'problema',
+      titulo: `${papel.simulando ? 'Simulação: ' : ''}${papel.papel === 'tampa' ? 'A tampa da impressora está aberta' : 'Acabou o papel da impressora'}`,
+      explicacao: `Troque a bobina e feche a tampa: ${n ? `${n} cupom(ns) sai(em) sozinho(s) e ` : ''}os pedidos novos voltam a imprimir. Nada se perde.`,
+      acao: papel.simulando
+        ? { label: 'Pronto, troquei o papel', fn: () => rodarTeste('papel_trocado') }
+        : { label: 'Tem papel, imprimir assim mesmo', fn: imprimirAssimMesmo },
+      som: true
+    };
+  }
   if (imp.configurada && imp.pausadoPeloUsuario) {
     return {
       nivel: 'atencao',
@@ -92,6 +105,15 @@ function avaliar() {
       titulo: 'A última impressão falhou',
       explicacao: (imp.ultimoErroImpressao.erro || 'Erro na impressora') + '. Verifique papel/energia da impressora e faça um teste.',
       acao: { label: 'Testar impressão', fn: () => irParaAba('impressao') }
+    };
+  }
+
+  if (papel.papel === 'pouco') {
+    return {
+      nivel: 'atencao',
+      titulo: 'O papel está acabando',
+      explicacao: 'A impressora avisou que a bobina está no fim. Deixe outra por perto.',
+      acao: null
     };
   }
 
@@ -133,8 +155,10 @@ function renderTudo() {
   } else {
     btnAcao.classList.add('d-none');
   }
+  $('sem-silenciar').classList.toggle('d-none', !st.som);
 
   if (!o) return;
+  renderPapel(o.papel || {});
 
   // card e aba da conexão
   const empresa = cx.idempresa ? `empresa ${cx.idempresa}` : '';
@@ -246,6 +270,58 @@ $('btn-imp-teste').addEventListener('click', async () => {
     b.disabled = false; b.textContent = 'Teste de impressão';
   }
 });
+
+/* ── Papel (v5.1): a impressora diz se tem papel ── */
+const PAPEL_DIZ = {
+  ok: ['dot-ok', 'Tem papel'], pouco: ['dot-warn', 'Pouco papel'], sem: ['dot-bad', 'Sem papel'], tampa: ['dot-bad', 'Tampa aberta']
+};
+const PAPEL_CANAL = { serial: 'pela porta serial', usb: 'pela USB', rede: 'pela rede' };
+
+function renderPapel(p) {
+  const [dot, texto] = PAPEL_DIZ[p.papel] || ['', p.lingua ? 'Responde (pergunte para ver agora)' : 'Ainda não respondeu'];
+  $('papel-dot').className = `dot ${dot}`;
+  $('papel-agora').textContent = p.simulando ? `${texto} (simulação)` : texto;
+  let como = 'Esta impressora não responde sobre o papel. O sistema imprime normalmente, mas não tem como saber se o cupom saiu. Faça o teste 1.';
+  if (p.lingua) {
+    como = `${p.impressora} responde ${PAPEL_CANAL[p.canal?.tipo] || ''}${p.canal?.porta && p.canal.tipo !== 'rede' ? ` (${p.canal.porta})` : ''}, na língua ${p.lingua}. `
+      + (p.confiavel ? 'O sistema já usa essa resposta.' : 'Falta o teste 2, sem papel, para o sistema confiar nela.');
+  }
+  if (p.ignorado) como = 'Você mandou imprimir assim mesmo: por 12 horas o sistema não pergunta sobre o papel. O teste 1 volta ao normal.';
+  $('papel-como').textContent = como;
+  $('btn-papel-trocado').classList.toggle('d-none', !p.simulando);
+}
+
+async function rodarTeste(cenario) {
+  const caixa = document.querySelector(`.papel-teste[data-cenario="${cenario}"]`);
+  const botao = caixa?.querySelector('button');
+  const saida = caixa?.querySelector('.papel-resultado') || document.querySelector('.papel-teste[data-cenario="simular"] .papel-resultado');
+  if (botao) botao.disabled = true;
+  saida.className = 'papel-resultado';
+  saida.textContent = 'Testando…';
+  try {
+    const r = await window.api.testarPapel(cenario);
+    saida.textContent = `${r.ok ? '✔' : '✖'} ${r.texto}`;
+    saida.classList.add(r.ok ? 'passou' : 'falhou');
+  } catch (e) {
+    saida.textContent = '✖ Não deu para testar. Tente de novo.';
+    saida.classList.add('falhou');
+  } finally {
+    if (botao) botao.disabled = false;
+    pollOverview();
+  }
+}
+
+document.querySelectorAll('.papel-teste').forEach((caixa) => {
+  caixa.querySelector('button').addEventListener('click', () => rodarTeste(caixa.dataset.cenario));
+});
+$('btn-papel-trocado').addEventListener('click', () => rodarTeste('papel_trocado'));
+$('btn-papel-perguntar').addEventListener('click', async () => {
+  const b = $('btn-papel-perguntar');
+  b.disabled = true; b.textContent = 'Perguntando…';
+  try { await window.api.perguntarPapel(); await pollOverview(); } finally { b.disabled = false; b.textContent = 'Perguntar agora'; }
+});
+async function imprimirAssimMesmo() { await window.api.imprimirAssimMesmo(); pollOverview(); }
+$('sem-silenciar').addEventListener('click', () => window.api.silenciarPapel());
 
 /* ── Configurações: tela Conectar (usuário e senha → token deste computador) ── */
 $('btn-outro-usuario').addEventListener('click', () => {
